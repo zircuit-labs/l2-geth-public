@@ -12,70 +12,31 @@ import (
 
 	slsCommon "github.com/zircuit-labs/l2-geth/core/sls-common"
 	"github.com/zircuit-labs/l2-geth/core/sls-common/model"
+	"github.com/zircuit-labs/l2-geth/core/sls-common/slsstray/merkleroot/models"
 	"github.com/zircuit-labs/zkr-go-common/xerrors/stacktrace"
 )
 
-type DiffQuarantineAction string
 type LocalStorageFileName string
 
 const (
 	defaultDiffPath = "/tmp/sls/diff"
 
-	AddAction DiffQuarantineAction = "add"
-	RemoveAction DiffQuarantineAction = "remove"
-
 	QuarantineFilename LocalStorageFileName = "quarantine"
-	AdminFilename LocalStorageFileName = "admin"
+	AdminFilename      LocalStorageFileName = "admin"
 )
 
 var (
 	ErrNoDiffFound = errors.New("no diff found")
 )
 
-
 type DiffConfig struct {
 	StoragePath string
 }
 
 type Diff struct {
-	Timestamp  time.Time         `json:"timestamp"`
-	Admin      []*DiffAdmin      `json:"admin"`
-	Quarantine []*DiffQuarantine `json:"quarantine"`
-}
-
-type DiffQuarantine struct {
-	Action            DiffQuarantineAction     `json:"action"`
-	TxHash            string     `json:"transactionHash"`
-	QuarantinedAt     time.Time  `json:"quarantinedAt"`
-	ReleasedAt        time.Time  `json:"releasedAt"`
-	ExpiresOn         *time.Time `json:"expiresOn"`
-	ReleasedReason    string     `json:"releasedReason,omitempty"`
-	QuarantinedBy     string     `json:"quarantinedBy,omitempty"`
-	QuarantinedReason string     `json:"quarantinedReason,omitempty"`
-	ReleasedBy        string     `json:"releasedBy,omitempty"`
-}
-
-func newDiffQuarantine(action DiffQuarantineAction, q *model.Quarantine) *DiffQuarantine {
-	return &DiffQuarantine{
-		Action:            action,
-		TxHash:            q.TxHash,
-		QuarantinedAt:     q.QuarantinedAt,
-		ReleasedAt:        q.ReleasedAt,
-		ExpiresOn:         q.ExpiresOn,
-		ReleasedReason:    q.ReleasedReason,
-		QuarantinedBy:     q.QuarantinedBy,
-		QuarantinedReason: q.QuarantinedReason,
-		ReleasedBy:        q.ReleasedBy,
-	}
-}
-
-type DiffAdmin struct {
-	Action  DiffQuarantineAction `json:"action"`
-	Address string `json:"address"`
-}
-
-func newDiffAdmin(action DiffQuarantineAction, admin *model.Admin) *DiffAdmin {
-	return &DiffAdmin{Action: action, Address: admin.Address}
+	Timestamp  int64                    `json:"timestamp"`
+	Admin      []*models.DiffAdmin      `json:"admin"`
+	Quarantine []*models.DiffQuarantine `json:"quarantine"`
 }
 
 type DiffGenerator struct {
@@ -98,44 +59,44 @@ func NewDiffGenerator(config *DiffConfig) *DiffGenerator {
 
 // AddDiffQuarantines computes a diff which adds quarantines
 func (dg *DiffGenerator) AddDiffQuarantines(quarantines []*model.Quarantine) error {
-	diffQuarantine := []*DiffQuarantine{}
+	diffQuarantine := []*models.DiffQuarantine{}
 	for _, q := range quarantines {
-		diffQuarantine = append(diffQuarantine, newDiffQuarantine(AddAction, q))
+		diffQuarantine = append(diffQuarantine, models.NewDiffQuarantine(models.AddAction, q))
 	}
-	diff := &Diff{Timestamp: time.Now().UTC(), Admin: []*DiffAdmin{}, Quarantine: diffQuarantine}
+	diff := &Diff{Timestamp: time.Now().UTC().Unix(), Admin: []*models.DiffAdmin{}, Quarantine: diffQuarantine}
 
 	return dg.StoreDiff(diff, QuarantineFilename)
 }
 
 // RemoveDiffQuarantines computes a diff which removes quarantines
 func (dg *DiffGenerator) RemoveDiffQuarantines(txHashes []string) error {
-	diffQuarantine := []*DiffQuarantine{}
+	diffQuarantine := []*models.DiffQuarantine{}
 	for _, h := range txHashes {
-		diffQuarantine = append(diffQuarantine, newDiffQuarantine(RemoveAction, &model.Quarantine{TxHash: h}))
+		diffQuarantine = append(diffQuarantine, models.NewDiffQuarantine(models.RemoveAction, &model.Quarantine{TxHash: h}))
 	}
-	diff := &Diff{Timestamp: time.Now().UTC(), Admin: []*DiffAdmin{}, Quarantine: diffQuarantine}
+	diff := &Diff{Timestamp: time.Now().UTC().Unix(), Admin: []*models.DiffAdmin{}, Quarantine: diffQuarantine}
 
 	return dg.StoreDiff(diff, QuarantineFilename)
 }
 
 // AddDiffAdmins computes a diff which adds admins
 func (dg *DiffGenerator) AddDiffAdmins(admins []slsCommon.ListItem) error {
-	diffAdmins := []*DiffAdmin{}
+	diffAdmins := []*models.DiffAdmin{}
 	for _, it := range admins {
-		diffAdmins = append(diffAdmins, newDiffAdmin(AddAction, &model.Admin{Address: it.Address.Hex()}))
+		diffAdmins = append(diffAdmins, models.NewDiffAdmin(models.AddAction, &model.Admin{Address: it.Address.Hex()}))
 	}
-	diff := &Diff{Timestamp: time.Now().UTC(), Admin: diffAdmins, Quarantine: []*DiffQuarantine{}}
+	diff := &Diff{Timestamp: time.Now().UTC().Unix(), Admin: diffAdmins, Quarantine: []*models.DiffQuarantine{}}
 
 	return dg.StoreDiff(diff, AdminFilename)
 }
 
 // RemoveDiffAdmins computes a diff which removes admins
 func (dg *DiffGenerator) RemoveDiffAdmins(admins []slsCommon.ListItem) error {
-	diffAdmins := []*DiffAdmin{}
+	diffAdmins := []*models.DiffAdmin{}
 	for _, it := range admins {
-		diffAdmins = append(diffAdmins, newDiffAdmin(RemoveAction, &model.Admin{Address: it.Address.Hex()}))
+		diffAdmins = append(diffAdmins, models.NewDiffAdmin(models.RemoveAction, &model.Admin{Address: it.Address.Hex()}))
 	}
-	diff := &Diff{Timestamp: time.Now().UTC(), Admin: diffAdmins, Quarantine: []*DiffQuarantine{}}
+	diff := &Diff{Timestamp: time.Now().UTC().Unix(), Admin: diffAdmins, Quarantine: []*models.DiffQuarantine{}}
 
 	return dg.StoreDiff(diff, AdminFilename)
 }
@@ -146,7 +107,7 @@ func (dg *DiffGenerator) StoreDiff(diff *Diff, fname LocalStorageFileName) error
 	defer dg.mu.RUnlock()
 
 	path := dg.Config.StoragePath
-	_, err := dg.gzipper.StoreGzipJson(diff, path, fname, diff.Timestamp)
+	_, err := dg.gzipper.StoreGzipJson(diff, path, fname, time.Unix(diff.Timestamp, 0))
 	if err != nil {
 		return stacktrace.Wrap(err)
 	}
@@ -200,12 +161,12 @@ func getLatestDiffs(gzipper *GZipper, folderPath string, limit int, snapshotTime
 			}
 
 			// filter diffs after latest snapshot
-			if diff.Timestamp.After(snapshotTime) {
+			if diff.Timestamp >= snapshotTime.Unix() {
 
 				// prepend element to keep order
 				diffs = append([]Diff{diff}, diffs...)
 
-				diffMeta := DiffInfo{Timestamp: diff.Timestamp.Unix(), Path: path}
+				diffMeta := DiffInfo{Timestamp: diff.Timestamp, Path: path}
 				diffsMeta = append([]DiffInfo{diffMeta}, diffsMeta...)
 
 				// increment diff count

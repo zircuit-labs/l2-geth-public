@@ -7,13 +7,12 @@ import (
 	"time"
 
 	"github.com/holiman/uint256"
-
 	"github.com/uptrace/bun"
-	"github.com/zircuit-labs/zkr-go-common/stores/pg"
-	"github.com/zircuit-labs/zkr-go-common/xerrors/stacktrace"
 
 	"github.com/zircuit-labs/l2-geth/common"
 	"github.com/zircuit-labs/l2-geth/core/types"
+	"github.com/zircuit-labs/zkr-go-common/stores/pg"
+	"github.com/zircuit-labs/zkr-go-common/xerrors/stacktrace"
 )
 
 type (
@@ -41,9 +40,11 @@ type (
 		Value             *uint256.Int   `bun:"value,type:numeric" json:"-"`                           // The value of the transaction in wei.
 		QuarantineType    QuarantineType `bun:"quarantine_type,type:int" json:"-"`                     // The type of the quarantine.
 	}
-
-	QuarantineType int
 )
+
+func (q *Quarantine) GetIdentifier() string {
+	return q.TxHash
+}
 
 type TimeOrderedQuarantine Quarantine
 
@@ -72,13 +73,6 @@ func (t TimeOrderedQuarantine) DeserizalizeCursorValues(values []string) ([]any,
 	}
 	return []any{time.Unix(i, 0)}, nil
 }
-
-const (
-	PoolQuarantineType QuarantineType = iota
-	APIRejectedQuarantineType
-	BlockPoolQuarantineType
-	BlockDepositQuarantineType
-)
 
 // NewQuarantine creates a new Quarantine instance for a transaction,
 // setting the quarantine start time and duration until expiration.
@@ -145,7 +139,7 @@ func NewQuarantineRejected(tx *types.Transaction, detector, reason, from string,
 // ShouldBeReleased determines if the quarantine period has expired and the transaction
 // has not yet been released, indicating it should now be released.
 func (q *Quarantine) ShouldBeReleased() bool {
-	return !q.IsReleased && q.ExpiresOn.Before(time.Now())
+	return !q.IsReleased && q.ExpiresOn != nil && q.ExpiresOn.Before(time.Now())
 }
 
 // Tx returns the quarantined transaction.

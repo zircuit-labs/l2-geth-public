@@ -14,7 +14,7 @@ type Quarantiner struct{}
 
 var _ slsCommon.Quarantiner = (*Quarantiner)(nil)
 
-func NewQuarantiner(ctx context.Context, storage slsCommon.Storage, config Config, getSLSRefreshables RefreshableGetter, signer types.Signer) *Quarantiner {
+func NewQuarantiner(storage slsCommon.Storage, config Config, getSLSRefreshables RefreshableGetter, signer types.Signer) *Quarantiner {
 	return &Quarantiner{}
 }
 

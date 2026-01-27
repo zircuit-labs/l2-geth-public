@@ -67,7 +67,7 @@ type StructLog struct {
 	Storage       map[common.Hash]common.Hash `json:"-"`
 	Depth         int                         `json:"depth"`
 	RefundCounter uint64                      `json:"refund"`
-	ExtraData     *types.ExtraData            `json:"extraData,omitempty"` //Zircuit-Legacy
+	ExtraData     *types.ExtraData            `json:"extraData,omitempty"` // Zircuit-Legacy
 	Err           error                       `json:"-"`
 }
 
@@ -215,24 +215,24 @@ type StructLogger struct {
 	cfg Config
 	env *tracing.VMContext
 
-	bytecodes map[common.Hash]CodeInfo //Zircuit-Legacy
+	bytecodes map[common.Hash]CodeInfo // Zircuit-Legacy
 
 	storage map[common.Address]Storage
 	output  []byte
 	err     error
 	usedGas uint64
 
-	writer     io.Writer         // If set, the logger will stream instead of store logs
-	logs       []*StructLog      // Zircuit-legacy logs
+	writer     io.Writer    // If set, the logger will stream instead of store logs
+	logs       []*StructLog // Zircuit-legacy logs
 	resultSize int
 
 	interrupt atomic.Bool // Atomic flag to signal execution interruption
 	reason    error       // Textual reason for the interruption
 	skip      bool        // skip processing hooks.
 
-	statesAffected  map[common.Address]struct{} //Zircuit-Legacy
-	createdAccount  *types.AccountWrapper       //Zircuit-Legacy
-	callStackLogInd []int                       //Zircuit-Legacy
+	statesAffected  map[common.Address]struct{} // Zircuit-Legacy
+	createdAccount  *types.AccountWrapper       // Zircuit-Legacy
+	callStackLogInd []int                       // Zircuit-Legacy
 }
 
 // NewStreamingStructLogger returns a new streaming logger.
@@ -245,7 +245,7 @@ func NewStreamingStructLogger(cfg *Config, writer io.Writer) *StructLogger {
 // NewStructLogger construct a new (non-streaming) struct logger.
 func NewStructLogger(cfg *Config) *StructLogger {
 	logger := &StructLogger{
-		storage: make(map[common.Address]Storage),
+		storage:        make(map[common.Address]Storage),
 		statesAffected: make(map[common.Address]struct{}),
 	}
 	if cfg != nil {
@@ -267,7 +267,7 @@ func (l *StructLogger) Hooks() *tracing.Hooks {
 }
 
 func (l *StructLogger) OnEnter(depth int, typ byte, from common.Address, to common.Address, input []byte, gas uint64, value *big.Int) {
-	if create := (vm.OpCode(typ) == vm.CREATE || vm.OpCode(typ) == vm.CREATE2); create {	
+	if create := (vm.OpCode(typ) == vm.CREATE || vm.OpCode(typ) == vm.CREATE2); create {
 		l.createdAccount = &types.AccountWrapper{
 			Address: to,
 			// nonce is 1 after EIP158, so we query it from stateDb
@@ -393,8 +393,8 @@ func (l *StructLogger) GetResult() (json.RawMessage, error) {
 	if failed && !errors.Is(l.err, vm.ErrExecutionReverted) {
 		returnData = []byte{}
 	}
-	logs := make([]json.RawMessage,len(l.logs))
-	for _, log := range l.logs{
+	logs := make([]json.RawMessage, 0, len(l.logs))
+	for _, log := range l.logs {
 		logs = append(logs, log.toLegacyJSON())
 	}
 	return json.Marshal(&ExecutionResult{
@@ -414,6 +414,7 @@ func (l *StructLogger) Stop(err error) {
 func (l *StructLogger) OnTxStart(env *tracing.VMContext, tx *types.Transaction, from common.Address) {
 	l.env = env
 }
+
 func (l *StructLogger) OnSystemCallStart(env *tracing.VMContext) {
 	l.skip = true
 }
@@ -578,7 +579,7 @@ type ExecutionResult struct {
 func FormatLogs(logs []*StructLog) []*types.StructLogRes {
 	formatted := make([]*types.StructLogRes, 0, len(logs))
 
-	for _, trace := range logs { 
+	for _, trace := range logs {
 		logRes := types.NewStructLogResBasic(trace.Pc, trace.Op.String(), trace.Gas, trace.GasCost, trace.Depth, trace.RefundCounter, trace.Err)
 		for _, stackValue := range trace.Stack {
 			logRes.Stack = append(logRes.Stack, stackValue.Hex())

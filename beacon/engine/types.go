@@ -133,7 +133,7 @@ type ExecutionPayloadEnvelope struct {
 	BlobsBundle      *BlobsBundleV1       `json:"blobsBundle"`
 	Requests         [][]byte             `json:"executionRequests"`
 	Override         bool                 `json:"shouldOverrideBuilder"`
-	RejectedPayloadM *RejectedPayloadMeta `json:"rejectedPayloadM"`
+	RejectedPayloadM *RejectedPayloadMeta `json:"rejectedPayloadM,omitempty"`
 	ExecutionErr     *ExecutionErr        `json:"executionErr,omitempty"`
 	// OP-Stack: Ecotone specific fields
 	ParentBeaconBlockRoot *common.Hash `json:"parentBeaconBlockRoot,omitempty"`
@@ -195,7 +195,7 @@ func (b *PayloadID) UnmarshalText(input []byte) error {
 type ForkChoiceResponse struct {
 	PayloadStatus        PayloadStatusV1 `json:"payloadStatus"`
 	PayloadID            *PayloadID      `json:"payloadId"`
-	RejectedTransactions []common.Hash   `json:"RejectedTransactions"`
+	RejectedTransactions []common.Hash   `json:"RejectedTransactions,omitempty"`
 	MerkleRoot           string          `json:"merkleRoot"`
 }
 

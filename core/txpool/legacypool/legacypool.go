@@ -433,7 +433,7 @@ func (pool *LegacyPool) WithDetectors(ctx context.Context) error {
 		return err
 	}
 
-	pool.quarantiner = sls.NewQuarantiner(ctx, slsDatabase, pool.slsConfig, pool.getRefreshableConfigs, pool.signer)
+	pool.quarantiner = sls.NewQuarantiner(slsDatabase, pool.slsConfig, pool.getRefreshableConfigs, pool.signer)
 
 	pool.executor = sls.NewExecutor(pool.quarantiner, pool.signer, pool)
 
@@ -1816,6 +1816,12 @@ func (pool *LegacyPool) promoteExecutables(accounts []common.Address) []*types.T
 		for _, addr := range pool.txprocessor.CollectQuarantinedAddresses() {
 			pool.cleanupAddressQueueIfEmpty(addr)
 		}
+
+		sendBackToPool := pool.txprocessor.CollectSendBackToPool()
+		if len(sendBackToPool) > 0 {
+			logger.With("sendBackToPool", len(sendBackToPool)).Debug("Re-adding failed transactions to queue")
+			pool.reAddToQueue(sendBackToPool)
+		}
 	}
 
 	// Iterate over all accounts and promote any executable transactions
@@ -1844,35 +1850,18 @@ func (pool *LegacyPool) promoteExecutables(accounts []common.Address) []*types.T
 		// The returned transactions will be removed from the list.
 		readies := list.Ready(pool.pendingNonces.get(addr))
 
-		promotables := readies
-		sendBackToPool := types.Transactions{}
-
 		if slsEnabled {
-			// Send a list of transactions to process.
-			// Collects and returns only the transactions that have been processed within the specified timeout period.
-			// The slsworkers will continue processing any in-progress transactions and will process the remaining transactions in the background.
-			// Transactions that miss this promotion cycle will be included in the next cycle once processing is complete.
-			promotables = pool.txprocessor.ProcessTransactions(ctx, addr, readies)
-			sendBackToPool = pool.txprocessor.CollectSendBackToPool()
-
-			logger.With("promotables", len(promotables), "sendBackToPool", len(sendBackToPool)).Debug("SLS has verified transactions for this promotion cycle")
-		}
-
-		// Promote transactions
-		for _, tx := range promotables {
-			if pool.PromoteTx(addr, tx.Hash(), tx) {
-				promoted = append(promoted, tx)
-				logger.With("tx_hash", tx.Hash().String()).Debug("Transaction promoted")
+			// Send transactions to be processed asynchronously by the SLS workers.
+			// Transactions will be promoted via CollectAllPromotables() once async processing completes.
+			pool.txprocessor.ProcessTransactions(ctx, addr, readies)
+		} else {
+			// Promote transactions directly when SLS is disabled
+			for _, tx := range readies {
+				if pool.PromoteTx(addr, tx.Hash(), tx) {
+					promoted = append(promoted, tx)
+					logger.With("tx_hash", tx.Hash().String()).Debug("Transaction promoted")
+				}
 			}
-		}
-
-		if slsEnabled && len(sendBackToPool) > 0 {
-			// Asynchronously send back to the queue if any transactions had a failure.
-			pool.wg.Add(1)
-			go func() {
-				defer pool.wg.Done()
-				pool.reAddToQueue(sendBackToPool)
-			}()
 		}
 
 		logger.With("count", len(promoted)).Trace("Promoted queued transactions")
@@ -1905,34 +1894,12 @@ func (pool *LegacyPool) promoteExecutables(accounts []common.Address) []*types.T
 const defaultBatchSize = 100
 
 // reAddToQueue batches transactions and re-adds them to the pool in the background.
-// It uses the pool.Add method for batching and waits between batches.
+// It uses the pool.Add method for batching.
 func (pool *LegacyPool) reAddToQueue(txs types.Transactions) {
-	batchSize := defaultBatchSize
-	if reAddBatchSize := sls.GetReAddBatchSize(pool.getRefreshableConfigs); reAddBatchSize > 0 {
-		batchSize = reAddBatchSize
-	}
-
 	logger := slslog.NewWith("module", "legacypool")
-	failedCount := 0
 
-	for i := 0; i < len(txs); i += batchSize {
-		end := min(i+batchSize, len(txs))
-		batch := txs[i:end]
-		// Remove transactions from the txpool before re-adding them back. This prevents
-		// `ErrAlreadyKnown` errors that can occur when SLS processing fails and transactions
-		// are re-added to the pool while still present in the 'all' lookup store.
-		for _, tx := range batch {
-			pool.RemoveTx(tx.Hash(), true, true)
-		}
-		errs := pool.Add(batch, false, false)
-		if len(errs) > 0 {
-			logger.With("errs", errors.Join(errs...)).Warn("Failed to re-add transaction to the pool")
-		}
-		failedCount += len(errs)
-	}
-
-	if failedCount > 0 {
-		logger.With("failed_count", failedCount, "total_count", len(txs)).Warn("Some transactions failed to re-add to pool")
+	for i := 0; i < len(txs); i += 1 {
+		logger.With("tx", txs[i].Hash()).Warn("not readding transaction to pool")
 	}
 }
 

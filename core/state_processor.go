@@ -163,18 +163,15 @@ func ApplyTransactionWithEVM(msg *Message, gp *GasPool, statedb *state.StateDB, 
 
 	// Apply the transaction to the current state (included in the env).
 	result, err := ApplyMessage(evm, msg, gp)
-
-	// If a limiter is configured (miner path), turn EVMLimitError into a hard error
-	if err == nil && result != nil && evm.ExecutionLimiter() != nil {
-		if vm.IsEVMLimitError(result.Err) {
-			// Turn this into a hard error so worker.generateWork can see it
-			return nil, result.Err
-		}
-	}
-
 	if err != nil {
 		return nil, err
 	}
+
+	// If a limiter is configured (miner path) and any nested call hit the limiter, reject the transaction.
+	if evm.ExecutionLimiter() != nil && evm.LimitError() != nil {
+		return nil, evm.LimitError()
+	}
+
 	// Update the state with pending changes.
 	var root []byte
 	if evm.ChainConfig().IsByzantium(blockNumber) {

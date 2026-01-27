@@ -2,7 +2,7 @@ package slsstray
 
 import "sync"
 
-//go:generate go tool mockgen -source merkleroot_store.go -destination mock_merkleroot_generator.go -package slsstray
+//go:generate go tool mockgen -source merkleroot_store.go -destination mock_merkleroot_store.go -package slsstray
 type merkleRootGenerator interface {
 	GetMerkleRoot() string
 }

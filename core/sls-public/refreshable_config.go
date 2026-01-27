@@ -10,7 +10,8 @@ import (
 
 // RefreshableConfigs struct defines refreshable configuration parameters for the SLS.
 type RefreshableConfigs struct {
-	Enabled bool
+	Enabled     bool
+	EnableStray bool
 }
 
 // RefreshableGetter is a function that returns the latest refreshable sls configs from live‐reloading reader

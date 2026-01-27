@@ -321,12 +321,17 @@ func (in *EVMInterpreter) Run(contract *Contract, input []byte, readOnly bool) (
 			}
 		}
 		if in.evm.executionLimiter != nil {
-			if err := in.evm.executionLimiter.TrackOpcode(op, cost); err != nil {
-				return nil, err
-			}
-			// Check for limit errors from subcalls (CALL, STATICCALL, etc.)
-			if in.evm.limitError != nil {
-				return nil, in.evm.limitError
+			if limitErrorLocal := in.evm.executionLimiter.TrackOpcode(op, cost); limitErrorLocal != nil {
+				// Persist the limit error so the transaction can be rejected even if
+				// the error is handled inside a nested call.
+				in.evm.limitError = limitErrorLocal
+				log.Debug("Opcode hit execution limit",
+					"opcode", op,
+					"cost", cost,
+					"pc", pc,
+					"gasRemaining", contract.Gas,
+					"error", limitErrorLocal,
+				)
 			}
 		}
 		if memorySize > 0 {

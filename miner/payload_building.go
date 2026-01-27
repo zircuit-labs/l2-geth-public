@@ -188,6 +188,7 @@ func (payload *Payload) update(r *newPayloadResult, elapsed time.Duration) {
 		payload.full = r.block
 		payload.fullFees = r.fees
 		payload.sidecars = r.sidecars
+		payload.requests = r.requests
 
 		feesInEther := new(big.Float).Quo(new(big.Float).SetInt(r.fees), big.NewFloat(params.Ether))
 		log.Info("Updated payload",
@@ -372,17 +373,17 @@ func (miner *Miner) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 	}
 
 	fullParams := &generateParams{
-		timestamp:     args.Timestamp,
-		forceTime:     true,
-		parentHash:    args.Parent,
-		coinbase:      args.FeeRecipient,
-		random:        args.Random,
-		withdrawals:   args.Withdrawals,
-		beaconRoot:    args.BeaconRoot,
-		noTxs:         false,
-		txs:           args.Transactions,
-		gasLimit:      args.GasLimit,
-		eip1559Params: args.EIP1559Params,
+		timestamp:         args.Timestamp,
+		forceTime:         true,
+		parentHash:        args.Parent,
+		coinbase:          args.FeeRecipient,
+		random:            args.Random,
+		withdrawals:       args.Withdrawals,
+		beaconRoot:        args.BeaconRoot,
+		noTxs:             false,
+		txs:               args.Transactions,
+		gasLimit:          args.GasLimit,
+		eip1559Params:     args.EIP1559Params,
 		checkTransactions: args.CheckTransactions,
 	}
 	// Since we skip building the empty block when using the tx pool, we need to explicitly

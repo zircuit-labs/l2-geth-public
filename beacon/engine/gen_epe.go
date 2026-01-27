@@ -21,7 +21,7 @@ func (e ExecutionPayloadEnvelope) MarshalJSON() ([]byte, error) {
 		BlobsBundle           *BlobsBundleV1       `json:"blobsBundle"`
 		Requests              []hexutil.Bytes      `json:"executionRequests"`
 		Override              bool                 `json:"shouldOverrideBuilder"`
-		RejectedPayloadM      *RejectedPayloadMeta `json:"rejectedPayloadM"`
+		RejectedPayloadM      *RejectedPayloadMeta `json:"rejectedPayloadM,omitempty"`
 		ExecutionErr          *ExecutionErr        `json:"executionErr,omitempty"`
 		ParentBeaconBlockRoot *common.Hash         `json:"parentBeaconBlockRoot,omitempty"`
 	}
@@ -50,7 +50,7 @@ func (e *ExecutionPayloadEnvelope) UnmarshalJSON(input []byte) error {
 		BlobsBundle           *BlobsBundleV1       `json:"blobsBundle"`
 		Requests              []hexutil.Bytes      `json:"executionRequests"`
 		Override              *bool                `json:"shouldOverrideBuilder"`
-		RejectedPayloadM      *RejectedPayloadMeta `json:"rejectedPayloadM"`
+		RejectedPayloadM      *RejectedPayloadMeta `json:"rejectedPayloadM,omitempty"`
 		ExecutionErr          *ExecutionErr        `json:"executionErr,omitempty"`
 		ParentBeaconBlockRoot *common.Hash         `json:"parentBeaconBlockRoot,omitempty"`
 	}

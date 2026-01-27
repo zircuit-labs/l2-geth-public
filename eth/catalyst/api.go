@@ -247,7 +247,7 @@ func NewConsensusAPI(eth *eth.Ethereum) (*ConsensusAPI, error) {
 
 		api.detectorManager = sls.NewManager(api.refreshableGetter, detectorRegistry, trustVerifiers, slsDatabase, metricsCollector)
 
-		api.rejector = sls.NewRejecter(slsDatabase, api.signer)
+		api.rejector = sls.NewRejecter(slsDatabase, api.signer, slsConfig)
 	}
 
 	logger.With("enabled", eth.SLSConfig().IsEnabled()).Info("Started SLS on ConsensusAPI")

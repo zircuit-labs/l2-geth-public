@@ -17,6 +17,7 @@ CONFIG_FILE_PATH="/config/gethconfig.toml"
 HTTP_API="web3,debug,eth,txpool,net,engine"
 WS_API="debug,eth,txpool,net,engine"
 GETH_TXPOOL_GLOBALQUEUE="${GETH_TXPOOL_GLOBALQUEUE:-1024}"
+GETH_STATE_SCHEME="${GETH_STATE_SCHEME:-hash}"
 
 # init is only required if not using known network
 if [ -z "$ZIRCUIT_NETWORK" ]; then
@@ -38,6 +39,7 @@ if [ -z "$ZIRCUIT_NETWORK" ]; then
     echo "Initializing genesis."
     geth --verbosity="$VERBOSITY" init \
       --datadir="$GETH_DATA_DIR" \
+      --state.scheme="$GETH_STATE_SCHEME" \
       "$GENESIS_FILE_PATH"
     echo "Initializing genesis done."
   else

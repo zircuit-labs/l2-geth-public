@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/zircuit-labs/l2-geth/common"
 	"github.com/zircuit-labs/l2-geth/log"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/sync/errgroup"
@@ -206,7 +207,7 @@ func TestEnforceRetentionPolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mockS3 := tt.setupMocks(ctx)
-			syncer := NewSLSDataSyncer(mockS3, "test path")
+			syncer := NewSLSDataSyncer(mockS3, "test path", nil, common.Address{})
 			assert.NotNil(t, syncer)
 
 			glogger := log.NewGlogHandler(log.NewTerminalHandler(os.Stderr, false))
@@ -237,7 +238,7 @@ func TestEnforceRetentionPolicyConcurrency(t *testing.T) {
 	mockS3.EXPECT().Get(ctx, gomock.Any()).AnyTimes().Return(compressedMetadata, nil)
 	mockS3.EXPECT().Delete(ctx, gomock.Any()).AnyTimes().Return(nil)
 
-	syncer := NewSLSDataSyncer(mockS3, "test path")
+	syncer := NewSLSDataSyncer(mockS3, "test path", nil, common.Address{})
 	assert.NotNil(t, syncer)
 
 	glogger := log.NewGlogHandler(log.NewTerminalHandler(os.Stderr, false))

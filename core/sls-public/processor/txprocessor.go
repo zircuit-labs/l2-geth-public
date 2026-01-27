@@ -32,7 +32,7 @@ func New(m manager, q quarantiner, pondPool pond.Pool, refreshableGetter sls.Ref
 	return &SLSTxProcessorStub{}
 }
 
-func (s SLSTxProcessorStub) ProcessTransactions(ctx context.Context, addr common.Address, transactions types.Transactions) types.Transactions {
+func (s SLSTxProcessorStub) ProcessTransactions(ctx context.Context, addr common.Address, transactions types.Transactions) {
 	panic("This functionality has been intentionally excluded for this release.")
 }
 

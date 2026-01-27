@@ -23,7 +23,7 @@ func TestMerkleRootStore_SetAndGet(t *testing.T) {
 
 	// set generator and get merkle root
 	gen := &MerkleRootGenerator{
-		merkleRoot: "test-merkle-root-123",
+		rootHash: "test-merkle-root-123",
 	}
 	store.SetGenerator(gen)
 
@@ -33,7 +33,7 @@ func TestMerkleRootStore_SetAndGet(t *testing.T) {
 	}
 
 	// update generator's merkle root and verify it's reflected
-	gen.merkleRoot = "updated-merkle-root-456"
+	gen.rootHash = "updated-merkle-root-456"
 	result = store.GetMerkleRoot()
 	if result != "updated-merkle-root-456" {
 		t.Errorf("Expected 'updated-merkle-root-456', got %s", result)
@@ -50,7 +50,7 @@ func TestMerkleRootStore_SetAndGet(t *testing.T) {
 func TestMerkleRootStore_Concurrent_Read(t *testing.T) {
 	store := &MerkleRootStore{}
 	gen := &MerkleRootGenerator{
-		merkleRoot: "test-merkle-root-123",
+		rootHash: "test-merkle-root-123",
 	}
 	store.SetGenerator(gen)
 
@@ -79,7 +79,7 @@ func TestPackageLevelFunctions(t *testing.T) {
 	}
 
 	gen := &MerkleRootGenerator{
-		merkleRoot: "package-level-test",
+		rootHash: "package-level-test",
 	}
 	SetMerkleRootStore(gen)
 
@@ -89,7 +89,7 @@ func TestPackageLevelFunctions(t *testing.T) {
 	}
 
 	// update through generator reference
-	gen.merkleRoot = "updated-package-level"
+	gen.rootHash = "updated-package-level"
 	result = GetMerkleRoot()
 	if result != "updated-package-level" {
 		t.Errorf("Expected 'updated-package-level', got %s", result)

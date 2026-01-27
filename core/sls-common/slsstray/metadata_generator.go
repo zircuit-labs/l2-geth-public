@@ -1,7 +1,6 @@
 package slsstray
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -26,16 +25,16 @@ type MetadataConfig struct {
 }
 
 type MetadataGenerator struct {
-	config *MetadataConfig
-	mu     *sync.RWMutex
-	mrg    *MerkleRootGenerator
+	config        *MetadataConfig
+	mu            *sync.RWMutex
+	mrg           *MerkleRootGenerator
 	slsDataSyncer *SLSDataSyncer
-	gzipper *GZipper
+	gzipper       *GZipper
 }
 
 func NewMetadataGenerator(c *MetadataConfig) *MetadataGenerator {
 	c = checkConfig(c)
-	return &MetadataGenerator{config: c, mu: new(sync.RWMutex), mrg: NewMerklerootGenerator(""), gzipper: NewGZipper()}
+	return &MetadataGenerator{config: c, mu: new(sync.RWMutex), mrg: NewMerklerootGenerator(), gzipper: NewGZipper()}
 }
 
 func checkConfig(c *MetadataConfig) *MetadataConfig {
@@ -81,7 +80,7 @@ func (mg *MetadataGenerator) NewMetadata() error {
 		return err
 	}
 	// collect latest diffs
-	diffs, diffsMeta, err := getLatestDiffs(mg.gzipper, mg.config.diffPath, mg.config.retainDiffs, snapshot.Timestamp)
+	diffs, diffsMeta, err := getLatestDiffs(mg.gzipper, mg.config.diffPath, mg.config.retainDiffs, time.Unix(snapshot.Timestamp, 0))
 	if err != nil && !errors.Is(err, ErrNoDiffFound) {
 		return err
 	}
@@ -95,7 +94,10 @@ func (mg *MetadataGenerator) NewMetadata() error {
 		return err
 	}
 	data = append(data, byteSlice)
-	snapshotMeta.MerkleRoot = hex.EncodeToString(mg.mrg.MerkleRoot(data))
+	if _, err := mg.mrg.ApplySnapshot(snapshot); err != nil {
+		return err
+	}
+	snapshotMeta.MerkleRoot = mg.mrg.GetMerkleRoot()
 
 	// select retainDiffs number of diffs that are older than snapshot
 	for idx, diff := range diffs {
@@ -104,7 +106,10 @@ func (mg *MetadataGenerator) NewMetadata() error {
 			return err
 		}
 		data = append(data, byteSlice)
-		diffsMeta[idx].MerkleRoot = hex.EncodeToString(mg.mrg.MerkleRoot(data))
+		if _, err := mg.mrg.ApplyDiff(&diff); err != nil {
+			return err
+		}
+		diffsMeta[idx].MerkleRoot = mg.mrg.GetMerkleRoot()
 	}
 
 	// create metadata

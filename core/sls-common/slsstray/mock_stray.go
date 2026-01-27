@@ -174,16 +174,16 @@ func (m *MocksnapshotGenerator) EXPECT() *MocksnapshotGeneratorMockRecorder {
 	return m.recorder
 }
 
-// TakeNewSnapshot mocks base method.
-func (m *MocksnapshotGenerator) TakeNewSnapshot(ctx context.Context) error {
+// NewSnapshot mocks base method.
+func (m *MocksnapshotGenerator) NewSnapshot(ctx context.Context) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "TakeNewSnapshot", ctx)
+	ret := m.ctrl.Call(m, "NewSnapshot", ctx)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// TakeNewSnapshot indicates an expected call of TakeNewSnapshot.
-func (mr *MocksnapshotGeneratorMockRecorder) TakeNewSnapshot(ctx any) *gomock.Call {
+// NewSnapshot indicates an expected call of NewSnapshot.
+func (mr *MocksnapshotGeneratorMockRecorder) NewSnapshot(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TakeNewSnapshot", reflect.TypeOf((*MocksnapshotGenerator)(nil).TakeNewSnapshot), ctx)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewSnapshot", reflect.TypeOf((*MocksnapshotGenerator)(nil).NewSnapshot), ctx)
 }

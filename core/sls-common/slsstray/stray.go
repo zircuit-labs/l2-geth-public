@@ -7,12 +7,19 @@ import (
 
 	slsCommon "github.com/zircuit-labs/l2-geth/core/sls-common"
 	"github.com/zircuit-labs/l2-geth/core/sls-common/model"
+	"github.com/zircuit-labs/zkr-go-common/xerrors/stacktrace"
 	"golang.org/x/sync/errgroup"
 )
 
+//go:generate go tool mockgen -source stray.go -destination mock_stray.go -package slsstray
+
 type StrayConfig struct {
-	// every time updateCount hits snapshotIntervalLimit, a quarantine/admin snapshot is taken
-	snapshotIntervalLimit int
+	SnapshotIntervalLimit   int // every time updateCount hits snapshotIntervalLimit, a quarantine/admin snapshot is taken
+	DiffGeneratorConfig     *DiffConfig
+	MetadataGeneratorConfig *MetadataConfig
+	SnapshotGeneratorConfig *SnapshotConfig
+	RPCURL                  string // default http://localhost:9545
+	MerkleRootContract      string // e.g. in devnet 0x8464135c8F25Da09e49BC8782676a84730C318bC
 }
 
 const (
@@ -20,17 +27,16 @@ const (
 )
 
 var (
-	ErrStrayModeConflict     = errors.New("cannot run stray in both sequencer mode and replica mode")
-	ErrNoSnapshotGenerator   = errors.New("no snapshot generator provided during stray object initialization")
+	ErrStrayModeConflict   = errors.New("cannot run stray in both sequencer mode and replica mode")
+	ErrNoSnapshotGenerator = errors.New("no snapshot generator provided during stray object initialization")
+	ErrNoDataSyncer        = errors.New("datasyncer cannot be nil")
 )
 
-//go:generate go tool mockgen -source stray.go -destination mock_stray.go -package slsstray
 type metadataGenerator interface {
 	NewMetadata() error
 	StoreInFS(metadata *MetadataFile, fname LocalStorageFileName) error
 }
 
-//go:generate go tool mockgen -source stray.go -destination mock_stray.go -package slsstray
 type diffGenerator interface {
 	AddDiffQuarantines(quarantines []*model.Quarantine) error
 	RemoveDiffQuarantines(txHashes []string) error
@@ -38,15 +44,14 @@ type diffGenerator interface {
 	RemoveDiffAdmins(admins []slsCommon.ListItem) error
 }
 
-//go:generate go tool mockgen -source stray.go -destination mock_stray.go -package slsstray
 type snapshotGenerator interface {
-	TakeNewSnapshot(ctx context.Context) error
+	NewSnapshot(ctx context.Context) error
 }
 
 type Stray struct {
 	mode   StrayMode
 	mu     *sync.RWMutex
-	config *StrayConfig
+	config StrayConfig
 
 	// internal counter incrementing every time admin or quarantine data changes. resets when it hits snapshotIntervalLimit
 	counter int
@@ -55,6 +60,9 @@ type Stray struct {
 	snapshotGenerator snapshotGenerator
 	diffGenerator     diffGenerator
 	metadataGenerator metadataGenerator
+
+	// storage
+	dataSyncer *SLSDataSyncer
 }
 
 var stray *Stray
@@ -63,13 +71,10 @@ var stray *Stray
 // modify stray object state via methods
 func NewStray() *Stray {
 	return &Stray{
-		mode:              ModeDisabled,
-		mu:                new(sync.RWMutex),
-		config:            &StrayConfig{snapshotIntervalLimit: defaultSnapshotIntervalLimit},
-		counter:           0,
-		diffGenerator:     NewDiffGenerator(nil),
-		metadataGenerator: NewMetadataGenerator(nil),
-		// snapshotGenerator is nil until first invocation of GetStray
+		mode:    ModeDisabled,
+		mu:      new(sync.RWMutex),
+		config:  StrayConfig{SnapshotIntervalLimit: defaultSnapshotIntervalLimit},
+		counter: 0,
 	}
 }
 
@@ -79,9 +84,8 @@ func init() {
 	stray = NewStray()
 }
 
-// GetStray returns the global instance of the Stray object and fails if storage is not set
-// GetStray takes early snapshot if stray is enabled to ensure data availability for metadata files
-func GetStray(ctx context.Context, config *StrayConfig, mode StrayMode, snapshotGenerator snapshotGenerator, metadataGenerator metadataGenerator, diffGenerator diffGenerator) (*Stray, error) {
+// SetupStray attaches objects to the global stray instance and fails if storage is not set
+func SetupStray(config StrayConfig, mode StrayMode, snapshotGenerator snapshotGenerator, metadataGenerator metadataGenerator, diffGenerator diffGenerator) (*Stray, error) {
 	if mode == ModeUnknown {
 		return nil, ErrStrayModeConflict
 	}
@@ -90,11 +94,8 @@ func GetStray(ctx context.Context, config *StrayConfig, mode StrayMode, snapshot
 	stray.mode = mode
 
 	// set config
-	if config == nil {
-		config = &StrayConfig{}
-	}
-	if config.snapshotIntervalLimit <= 0 {
-		config.snapshotIntervalLimit = defaultSnapshotIntervalLimit
+	if config.SnapshotIntervalLimit <= 0 {
+		config.SnapshotIntervalLimit = defaultSnapshotIntervalLimit
 	}
 	stray.config = config
 
@@ -113,6 +114,20 @@ func GetStray(ctx context.Context, config *StrayConfig, mode StrayMode, snapshot
 	}
 
 	return stray, nil
+}
+
+// GetStray returns the global stray instance
+func GetStray() *Stray {
+	return stray
+}
+
+// SetDataSyncer adds a data syncer to the stray instance
+func SetDataSyncer(dataSyncer *SLSDataSyncer) error {
+	if dataSyncer == nil {
+		return ErrNoDataSyncer
+	}
+	stray.dataSyncer = dataSyncer
+	return nil
 }
 
 // RegisterAdminAddition triggers a diff and metadata update on admin changes
@@ -157,7 +172,7 @@ func (s *Stray) CheckCounter(ctx context.Context) bool {
 	s.counter += 1
 
 	// check if count hits snapshotIntervalLimit
-	if s.counter >= s.config.snapshotIntervalLimit {
+	if s.counter >= s.config.SnapshotIntervalLimit {
 		// reset interval
 		s.counter = 0
 
@@ -192,14 +207,14 @@ func (s *Stray) NewDiffAndMetadata(g *errgroup.Group, gCtx context.Context, data
 			}
 			if err != nil {
 				// return because if no new diff is created, old metadata file contains latest state
-				return err
+				return stacktrace.Wrap(err)
 			}
 
 			if newSnapshot {
 				// create new snapshot
-				err := s.snapshotGenerator.TakeNewSnapshot(gCtx)
+				err := s.snapshotGenerator.NewSnapshot(gCtx)
 				if err != nil {
-					return err
+					return stacktrace.Wrap(err)
 				}
 			}
 
@@ -212,7 +227,7 @@ func (s *Stray) NewDiffAndMetadata(g *errgroup.Group, gCtx context.Context, data
 // WaitOnGroupErrors collects errors and returns
 func waitOnGroupErrors(g *errgroup.Group) error {
 	if err := g.Wait(); err != nil {
-		return err
+		return stacktrace.Wrap(err)
 	}
 	return nil
 }

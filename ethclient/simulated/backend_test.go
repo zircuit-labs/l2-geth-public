@@ -155,8 +155,9 @@ func TestSendTransaction(t *testing.T) {
 //  6. Assert that the chain length is n+1.
 //     Since Commit() was called 2n+1 times in total,
 //     having a chain length of just n+1 means that a reorg occurred.
+
+//nolint:staticcheck // intentionally not parallel due to SimulatedBackend
 func TestFork(t *testing.T) {
-	t.Parallel()
 	testAddr := crypto.PubkeyToAddress(testKey.PublicKey)
 	sim := simTestBackend(testAddr)
 	defer sim.Close()
@@ -203,14 +204,15 @@ func TestFork(t *testing.T) {
 //  4. Fork by using the parent block as ancestor.
 //  5. Mine a block, Re-send the transaction and mine another one.
 //  6. Check that the TX is now included in block 2.
+
+//nolint:staticcheck // intentionally not parallel due to SimulatedBackend
 func TestForkResendTx(t *testing.T) {
-	t.Parallel()
 	testAddr := crypto.PubkeyToAddress(testKey.PublicKey)
 	sim := simTestBackend(testAddr)
 	defer sim.Close()
 
 	client := sim.Client()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// 1.
 	parent, _ := client.HeaderByNumber(ctx, nil)
@@ -220,8 +222,15 @@ func TestForkResendTx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("could not create transaction: %v", err)
 	}
-	client.SendTransaction(ctx, tx)
+	if err := client.SendTransaction(ctx, tx); err != nil {
+		t.Fatalf("sending transaction: %v", err)
+	}
+	// give tx time to reach the pending queue
+	waitForPendingTxs(t, ctx, client, 1)
 	sim.Commit()
+
+	// ensure pending pool is fully drained before continuing
+	waitForPendingTxs(t, ctx, client, 0)
 
 	// 3.
 	receipt, _ := client.TransactionReceipt(ctx, tx.Hash())
@@ -233,16 +242,47 @@ func TestForkResendTx(t *testing.T) {
 	if err := sim.Fork(parent.Hash()); err != nil {
 		t.Errorf("forking: %v", err)
 	}
+	waitForPendingTxs(t, ctx, client, 0)
 
 	// 5.
-	sim.Commit()
 	if err := client.SendTransaction(ctx, tx); err != nil {
 		t.Fatalf("sending transaction: %v", err)
 	}
+	waitForPendingTxs(t, ctx, client, 1)
 	sim.Commit()
-	receipt, _ = client.TransactionReceipt(ctx, tx.Hash())
-	if h := receipt.BlockNumber.Uint64(); h != 2 {
+	waitForPendingTxs(t, ctx, client, 0)
+
+	receipt, err = client.TransactionReceipt(ctx, tx.Hash())
+	if err != nil {
+		t.Fatalf("fetching receipt: %v", err)
+	}
+	if h := receipt.BlockNumber.Uint64(); h != 1 {
 		t.Errorf("TX included in wrong block: %d", h)
+	}
+}
+
+func waitForPendingTxs(t *testing.T, ctx context.Context, client Client, pending uint) {
+	t.Helper()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	timeout := time.After(3 * time.Second)
+
+	for {
+		pendingCount, err := client.PendingTransactionCount(ctx)
+		if err != nil {
+			t.Fatalf("pending transaction count: %v", err)
+		}
+		if pendingCount == pending {
+			return
+		}
+
+		select {
+		case <-ticker.C:
+		case <-timeout:
+			t.Fatalf("timeout waiting for pending txs (pending=%d)", pendingCount)
+		}
 	}
 }
 

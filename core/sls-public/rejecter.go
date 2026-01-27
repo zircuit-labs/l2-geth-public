@@ -11,7 +11,7 @@ import (
 
 type Rejecter struct{}
 
-func NewRejecter(storage any, signer any) *Rejecter {
+func NewRejecter(storage any, signer any, slsConfig Config) *Rejecter {
 	return &Rejecter{}
 }
 

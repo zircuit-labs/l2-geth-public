@@ -22,7 +22,7 @@ func TestStoreGzipJson(t *testing.T) {
 	snapshot := &Snapshot{
 		Quarantine: []*model.Quarantine{{}},
 		Admin:      []*model.Admin{{Address: "0x123", CreatedAt: &deterministicTime}, {Address: "0x000"}},
-		Timestamp:  deterministicTime,
+		Timestamp:  deterministicTime.Unix(),
 	}
 
 	now := time.Now().UTC()

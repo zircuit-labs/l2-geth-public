@@ -26,7 +26,7 @@ import (
 )
 
 //go:generate go tool gencodec -type Withdrawal -field-override withdrawalMarshaling -out gen_withdrawal_json.go
-//go:generate go run ../../rlp/rlpgen -type Withdrawal -out gen_withdrawal_rlp.go
+//go:generate go tool github.com/zircuit-labs/l2-geth/rlp/rlpgen -type Withdrawal -out gen_withdrawal_rlp.go
 
 // Withdrawal represents a validator withdrawal from the consensus layer.
 type Withdrawal struct {
@@ -54,6 +54,7 @@ var withdrawalSize = int(reflect.TypeFor[Withdrawal]().Size())
 func (s Withdrawals) Size() int {
 	return withdrawalSize * len(s)
 }
+
 // EncodeIndex encodes the i'th withdrawal to w. Note that this does not check for errors
 // because we assume that *Withdrawal will only ever contain valid withdrawals that were either
 // constructed by decoding or via public API in this package.

@@ -9,11 +9,11 @@ import (
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	_ "github.com/uptrace/bun/driver/pgdriver"
-	"github.com/zircuit-labs/zkr-go-common/stores/pg"
-	"github.com/zircuit-labs/zkr-go-common/xerrors/stacktrace"
 
 	"github.com/zircuit-labs/l2-geth/common"
 	"github.com/zircuit-labs/l2-geth/core/sls-common/model"
+	"github.com/zircuit-labs/zkr-go-common/stores/pg"
+	"github.com/zircuit-labs/zkr-go-common/xerrors/stacktrace"
 )
 
 // QuarantineQueryOpts extends pg.QueryOpts with quarantine-specific filtering capabilities
@@ -41,7 +41,6 @@ type DatabaseStore interface {
 	SetExpiresOn(ctx context.Context, txHash common.Hash, expiresOn time.Time, releaser common.Address) (bool, error)
 
 	IsQuarantinedAndScanned(ctx context.Context, txHash common.Hash) (*model.TransactionResult, error)
-	IsQuarantinedSoftMatch(ctx context.Context, to string, data []byte) (bool, error)
 	IsAdmin(ctx context.Context, address common.Address) (bool, error)
 	LogQuarantineDetectorLog(ctx context.Context, call *model.QuarantineDetectorCalls) error
 	LogBlockQuarantineDetectorLog(ctx context.Context, call *model.BlockQuarantineDetectorCalls) error
@@ -141,25 +140,6 @@ func (p *Postgres) IsQuarantinedAndScanned(ctx context.Context, txHash common.Ha
 	}
 
 	return &result, nil
-}
-
-func (p *Postgres) IsQuarantinedSoftMatch(ctx context.Context, to string, data []byte) (bool, error) {
-	var foundSoftMatch bool
-
-	foundSoftMatch, err := p.DB.NewSelect().
-		Model((*model.Quarantine)(nil)).
-		Where("to_addr = ?", to).
-		Where("data = ?", data).
-		Where("is_released = ?", false).
-		Exists(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-
-	return foundSoftMatch, nil
 }
 
 // PendingRelease retrieves all transactions currently in quarantine that are pending release.

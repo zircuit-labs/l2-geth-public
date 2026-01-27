@@ -44,6 +44,7 @@ import (
 	"github.com/zircuit-labs/l2-geth/log"
 	"github.com/zircuit-labs/l2-geth/node"
 	"github.com/zircuit-labs/l2-geth/rlp"
+	"github.com/zircuit-labs/l2-geth/rpc"
 	"github.com/zircuit-labs/zkr-go-common/stores/s3"
 )
 
@@ -74,16 +75,27 @@ func Fatalf(format string, args ...any) {
 func StartNode(ctx *cli.Context, stack *node.Node, isConsole bool, cfg ethconfig.Config) {
 	// check if it is replica node and SLS data sync flag is enabled
 	shouldSyncSLSData := cfg.RollupDisableTxPoolAdmission && cfg.SLSConfig.EnableSLSDataSync
-	if shouldSyncSLSData {
+	enableStray := cfg.SLSConfig.Refreshable.EnableStray
+	if shouldSyncSLSData || enableStray {
+		// initialize rpc client
+		rpcClient, err := rpc.DialContext(ctx.Context, cfg.SLSConfig.SLSStrayConfig.RPCURL)
+		if err != nil {
+			Fatalf("Failed to init rpc client for sls data syncer")
+		}
+
+		// initialize s3 client
 		s3Client, err := s3.NewBlobStoreFromConfig(ctx.Context, cfg.SLSConfig.SLSDataSyncS3)
 		if err != nil {
-			Fatalf("Failed to init s3 client")
+			Fatalf("Failed to init s3 client for sls data syncer")
 		}
 		dbPath := stack.ResolvePath(slsstray.DefaultDBPath)
+		slsDataSyncer := slsstray.NewSLSDataSyncer(s3Client, dbPath, rpcClient, common.HexToAddress(cfg.SLSConfig.SLSStrayConfig.MerkleRootContract))
+		slsstray.SetDataSyncer(slsDataSyncer)
 
-		slsDataSyncer := slsstray.NewSLSDataSyncer(s3Client, dbPath)
-		if err := slsDataSyncer.SyncSLSData(ctx.Context); err != nil {
-			Fatalf("Failed to sync SLS data: %v", err)
+		if shouldSyncSLSData {
+			if err := slsDataSyncer.SyncSLSData(ctx.Context); err != nil {
+				Fatalf("Failed to sync SLS data: %v", err)
+			}
 		}
 	}
 

@@ -36,7 +36,7 @@ type slsStore interface {
 }
 
 type Snapshot struct {
-	Timestamp  time.Time           `json:"timestamp"`
+	Timestamp  int64               `json:"timestamp"`
 	Admin      []*model.Admin      `json:"admin"`
 	Quarantine []*model.Quarantine `json:"quarantine"`
 }
@@ -52,11 +52,13 @@ type SnapshotGenerator struct {
 	gzipper *GZipper
 }
 
-func NewSnapshotGenerator(store slsStore) (*SnapshotGenerator, error) {
+func NewSnapshotGenerator(config *SnapshotConfig, store slsStore) (*SnapshotGenerator, error) {
 	if store == nil {
 		return nil, stacktrace.Wrap(ErrNoStorage)
 	}
-	config := &SnapshotConfig{storagePath: defaultSnapshotPath}
+	if config == nil {
+		config = &SnapshotConfig{storagePath: defaultSnapshotPath}
+	}
 	return &SnapshotGenerator{config: config, store: store, mu: new(sync.RWMutex), gzipper: NewGZipper()}, nil
 }
 
@@ -66,11 +68,11 @@ func (sg *SnapshotGenerator) SetConfig(config *SnapshotConfig) {
 	if config == nil {
 		config = &SnapshotConfig{storagePath: defaultSnapshotPath}
 	}
-	sg.config = config	
+	sg.config = config
 }
 
-// TakeNewSnapshot gets and stores new snapshot
-func (sg *SnapshotGenerator) TakeNewSnapshot(ctx context.Context) error {
+// NewSnapshot gets and stores new snapshot
+func (sg *SnapshotGenerator) NewSnapshot(ctx context.Context) error {
 	s, err := sg.GetSnapshot(ctx)
 	if err != nil {
 		return stacktrace.Wrap(err)
@@ -87,7 +89,7 @@ func (sg *SnapshotGenerator) GetSnapshot(ctx context.Context) (*Snapshot, error)
 	sg.mu.RLock()
 	defer sg.mu.RUnlock()
 
-	snapshot := &Snapshot{Timestamp: time.Now().UTC()}
+	snapshot := &Snapshot{Timestamp: time.Now().UTC().Unix()}
 
 	// get all sls admins
 	admins, err := sg.store.AdminAddresses(ctx, slsapi.DefaultQueryOpts)
@@ -111,7 +113,7 @@ func (sg *SnapshotGenerator) StoreSnapshot(snapshot *Snapshot) (string, error) {
 	if snapshot == nil {
 		return "", stacktrace.Wrap(ErrCannotStoreNilSnapshot)
 	}
-	return sg.gzipper.StoreGzipJson(snapshot, sg.config.storagePath, SnapshotFilename, snapshot.Timestamp)
+	return sg.gzipper.StoreGzipJson(snapshot, sg.config.storagePath, SnapshotFilename, time.Unix(snapshot.Timestamp, 0))
 }
 
 // getLatestSnapshot returns the latest snapshot available and throws an error if no snapshot was found
@@ -149,7 +151,7 @@ func getLatestSnapshot(gzipper *GZipper, folderPath string) (*Snapshot, *Snapsho
 
 		snapshotMeta = SnapshotInfo{
 			Path:      path,
-			Timestamp: snapshot.Timestamp.Unix(),
+			Timestamp: snapshot.Timestamp,
 		}
 	}
 	return &snapshot, &snapshotMeta, nil

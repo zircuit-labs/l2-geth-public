@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/zircuit-labs/l2-geth/core/sls-common/duration"
+	"github.com/zircuit-labs/l2-geth/core/sls-common/slsstray"
 	"github.com/zircuit-labs/zkr-go-common/stores/s3"
 )
 
@@ -15,12 +16,13 @@ const (
 type Config struct {
 	Refreshable                   RefreshableConfigs `toml:"Refreshable"`
 	RefreshableInterval           duration.Duration
-	EnableZircAPI                 bool               // Enable Zirc API - disabled by default.
-	DSN                           string             // Data Source Name for database connections, specifying the address and credentials for DB.
-	SLSDataSyncS3                 s3.BlobStoreConfig // AWS configurations for SLS Stray.
-	EnableSLSDataSync             bool               // Enable SLS data synchronization.
-	PondPoolMaxConcurrency        int                // Max concurrency for pond pool
-	DetectorStatusRefreshInterval duration.Duration  // Interval to refresh detector status
+	EnableZircAPI                 bool                 // Enable Zirc API - disabled by default.
+	DSN                           string               // Data Source Name for database connections, specifying the address and credentials for DB.
+	SLSDataSyncS3                 s3.BlobStoreConfig   // AWS configurations for SLS Stray.
+	SLSStrayConfig                slsstray.StrayConfig // SLS Stray configuration
+	EnableSLSDataSync             bool                 // Enable SLS data synchronization.
+	PondPoolMaxConcurrency        int                  // Max concurrency for pond pool
+	DetectorStatusRefreshInterval duration.Duration    // Interval to refresh detector status
 }
 
 // DisabledConfig is the disabled configuration for the SLS.

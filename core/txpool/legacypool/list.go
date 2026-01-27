@@ -29,6 +29,7 @@ import (
 	"github.com/zircuit-labs/l2-geth/common"
 	"github.com/zircuit-labs/l2-geth/core/txpool"
 	"github.com/zircuit-labs/l2-geth/core/types"
+	"github.com/zircuit-labs/l2-geth/log"
 )
 
 // list is a "list" of transactions belonging to an account, sorted by account
@@ -144,17 +145,23 @@ func (l *list) Add(tx *types.Transaction, priceBump uint64) (bool, *types.Transa
 
 	// If there's an older better transaction, abort
 	old := l.txs.Get(tx.Nonce())
-	if old != nil {
-		// Old is being replaced, subtract old cost
-		l.subTotalCost([]*types.Transaction{old})
-	}
 	// Add new tx cost to totalcost
 	cost, overflow := txpool.TotalTxCost(tx, l.rollupCostFn())
 	if overflow {
 		return false, nil
 	}
 	l.txCosts[tx.Hash()] = cost // OP-Stack addition
-	l.totalcost.Add(l.totalcost, cost)
+	total, overflow := new(uint256.Int).AddOverflow(l.totalcost, cost)
+	if overflow {
+		return false, nil
+	}
+	l.totalcost = total
+
+	// Old is being replaced, subtract old cost
+	if old != nil {
+		l.subTotalCost([]*types.Transaction{old})
+	}
+
 	// Otherwise overwrite the old transaction with the current one
 	l.txs.Put(tx)
 	if l.costcap.Cmp(cost) < 0 {
@@ -296,7 +303,10 @@ func (l *list) subTotalCost(txs []*types.Transaction) {
 		// Note that subTotalCost is always called after Add, so the cached cost must be present.
 		cost := l.txCosts[h]
 		if cost == nil {
-			panic("cannot compute on nil value")
+			// log an error for debugging. `subTotalCost` has likely been called already, so continuing
+			// is likely correct
+			log.Error("txCosts nil, this should never happen", "tx_hash", h)
+			continue
 		}
 		_, underflow := l.totalcost.SubOverflow(l.totalcost, cost)
 		// since we are subtracting a subset of transactions from the

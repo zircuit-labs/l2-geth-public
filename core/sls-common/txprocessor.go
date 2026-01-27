@@ -10,7 +10,7 @@ import (
 )
 
 type TXProcessor interface {
-	ProcessTransactions(ctx context.Context, addr common.Address, transactions types.Transactions) types.Transactions
+	ProcessTransactions(ctx context.Context, addr common.Address, transactions types.Transactions)
 	CollectSendBackToPool() types.Transactions
 	CollectAllPromotables() types.Transactions
 	IsAddressWaiting(addr common.Address) bool

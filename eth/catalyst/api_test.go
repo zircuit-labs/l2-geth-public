@@ -660,7 +660,7 @@ func TestNewPayloadOnInvalidChain(t *testing.T) {
 			resp    engine.ForkChoiceResponse
 			err     error
 		)
-		for i := 0; ; i++ {
+		for j := 0; ; j++ {
 			if resp, err = api.ForkchoiceUpdatedV1(fcState, &params); err != nil {
 				t.Fatalf("error preparing payload, err=%v", err)
 			}
@@ -668,16 +668,16 @@ func TestNewPayloadOnInvalidChain(t *testing.T) {
 				t.Fatalf("error preparing payload, invalid status: %v", resp.PayloadStatus.Status)
 			}
 			require.NoError(t, waitForApiPayloadToBuild(api, *resp.PayloadID))
+			// give the payload some time to be built
 			if payload, err = api.getPayload(*resp.PayloadID, true); err != nil {
 				t.Fatalf("can't get payload: %v", err)
 			}
 			if len(payload.ExecutionPayload.Transactions) > 0 {
-				fmt.Println("len", len(payload.ExecutionPayload.Transactions))
 				break
 			}
 			// No luck this time we need to update the params and try again.
 			params.Timestamp = params.Timestamp + 1
-			if i > 10 {
+			if j > 10 {
 				t.Fatalf("payload should not be empty")
 			}
 		}

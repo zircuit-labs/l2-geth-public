@@ -56,17 +56,16 @@ func setupStore(t *testing.T) *MockslsStore {
 
 func setupSnapshot(t *testing.T, basePath string) {
 	store := setupStore(t)
-	snapGen, err := NewSnapshotGenerator(store)
+	snapGen, err := NewSnapshotGenerator(&SnapshotConfig{storagePath: basePath}, store)
 	assert.NoError(t, err)
-	snapGen.SetConfig(&SnapshotConfig{storagePath: basePath})
 
 	qs, ads := setupQuarantineAdmin()
-	snapshot := &Snapshot{Timestamp: time.Now(), Quarantine: qs, Admin: ads}
+	snapshot := &Snapshot{Timestamp: time.Now().UTC().Unix(), Quarantine: qs, Admin: ads}
 	_, err = snapGen.StoreSnapshot(snapshot)
 	assert.NoError(t, err)
 
 	time.Sleep(1 * time.Second)
-	snapshot = &Snapshot{Timestamp: time.Now(), Quarantine: qs}
+	snapshot = &Snapshot{Timestamp: time.Now().UTC().Unix(), Quarantine: qs}
 	_, err = snapGen.StoreSnapshot(snapshot)
 	assert.NoError(t, err)
 }
@@ -78,7 +77,7 @@ func TestGetSnapshot(t *testing.T) {
 	store.EXPECT().AdminAddresses(t.Context(), gomock.Any()).Times(1).Return(ads, nil)
 	store.EXPECT().Quarantined(t.Context(), gomock.Any(), gomock.Any()).Times(1).Return(pg.Cursor{}, qs, nil)
 
-	snapGen, err := NewSnapshotGenerator(store)
+	snapGen, err := NewSnapshotGenerator(nil, store)
 	assert.NoError(t, err)
 	snapshot, err := snapGen.GetSnapshot(t.Context())
 	assert.Equal(t, nil, err)
@@ -93,7 +92,7 @@ func TestGetSnapshotErrors(t *testing.T) {
 	store.EXPECT().AdminAddresses(gomock.Any(), slsapi.DefaultQueryOpts).Times(1).Return([]*model.Admin{}, nil)
 	store.EXPECT().Quarantined(gomock.Any(), slsapi.DefaultQueryOpts, nil).Times(1).Return(pg.Cursor{}, []*model.Quarantine{}, errors.New("error 2"))
 
-	snapGen, err := NewSnapshotGenerator(store)
+	snapGen, err := NewSnapshotGenerator(nil, store)
 	assert.NoError(t, err)
 	_, err = snapGen.GetSnapshot(t.Context())
 	assert.ErrorContains(t, err, "error 1")
@@ -106,9 +105,8 @@ func TestGetLatestSnapshot(t *testing.T) {
 	setupSnapshot(t, basePath)
 	store := setupStore(t)
 
-	snapGen, err := NewSnapshotGenerator(store)
+	snapGen, err := NewSnapshotGenerator(&SnapshotConfig{storagePath: basePath}, store)
 	assert.NoError(t, err)
-	snapGen.SetConfig(&SnapshotConfig{storagePath: basePath})
 
 	snapshot, _, err := getLatestSnapshot(snapGen.gzipper, basePath)
 	assert.NoError(t, err)
@@ -125,9 +123,8 @@ func TestGetLatestSnapshotError(t *testing.T) {
 	os.RemoveAll(basePath)
 	store := setupStore(t)
 
-	snapGen, err := NewSnapshotGenerator(store)
+	snapGen, err := NewSnapshotGenerator(&SnapshotConfig{storagePath: basePath}, store)
 	assert.NoError(t, err)
-	snapGen.SetConfig(&SnapshotConfig{storagePath: basePath})
 
 	os.Mkdir(basePath, 0755)
 	_, _, err = getLatestSnapshot(snapGen.gzipper, basePath)

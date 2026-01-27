@@ -36,11 +36,10 @@ func setupDataInFS(t *testing.T, diffPath, snapshotPath string, numberDiffs int)
 
 	// setup first snapshot
 	store := setupStore(t)
-	snapGen, err := NewSnapshotGenerator(store)
-	snapGen.SetConfig(&SnapshotConfig{storagePath: snapshotPath})
+	snapGen, err := NewSnapshotGenerator(&SnapshotConfig{storagePath: snapshotPath}, store)
 	assert.NoError(t, err)
 	qs, ads := setupQuarantineAdmin()
-	snapshot := &Snapshot{Timestamp: time.Now(), Quarantine: qs, Admin: ads}
+	snapshot := &Snapshot{Timestamp: time.Now().UTC().Unix(), Quarantine: qs, Admin: ads}
 	snapGen.StoreSnapshot(snapshot)
 
 	// diff setup
@@ -53,7 +52,7 @@ func setupDataInFS(t *testing.T, diffPath, snapshotPath string, numberDiffs int)
 	time.Sleep(1 * time.Second)
 
 	// add another snapshot
-	snapshot = &Snapshot{Timestamp: time.Now(), Quarantine: qs}
+	snapshot = &Snapshot{Timestamp: time.Now().UTC().Unix(), Quarantine: qs}
 	snapGen.StoreSnapshot(snapshot)
 
 	// store other diff files

@@ -15,7 +15,10 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zircuit-labs/l2-geth/common"
 	"github.com/zircuit-labs/l2-geth/core/sls-common/model"
+	"github.com/zircuit-labs/l2-geth/core/sls-common/slsstray/merkleroot/models"
+	straymodels "github.com/zircuit-labs/l2-geth/core/sls-common/slsstray/merkleroot/models"
 	"github.com/zircuit-labs/l2-geth/log"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -26,6 +29,12 @@ type testHelper struct {
 	compressedMetadata []byte
 	snapshot           *Snapshot
 	compressedSnapshot []byte
+
+	diffAddQuarantine    *Diff
+	diffRemoveQuarantine *Diff
+	diffAddAdmin         *Diff
+	diffRemoveAdmin      *Diff
+	compressedDiff       []byte
 }
 
 // setupTestData creates all test data at once
@@ -47,42 +56,56 @@ func setupTestData(t *testing.T) *testHelper {
 	th.compressedMetadata, err = gzipCompress(jsonData)
 	require.NoError(t, err)
 
+	// Create data
+	expiresOn := time.Unix(0, 0).UTC()
+	releasedAt := time.Unix(0, 0).UTC()
+	q1 := &model.Quarantine{
+		TxHash:            "0x1c948c35e781f552f2f48008912555d8451e257b454bd81a7a7d1b224b5285dc",
+		QuarantinedAt:     time.Unix(1719470440, 0).UTC(),
+		ReleasedAt:        time.Unix(1719470555, 0).UTC(),
+		ExpiresOn:         &expiresOn,
+		ReleasedReason:    "Admin release",
+		QuarantinedBy:     "detector",
+		QuarantinedReason: "reason",
+		ReleasedBy:        "0x4838B106FCe9647Bdf1E7877BF73cE8B0BAD5f97",
+	}
+	q2 := &model.Quarantine{
+		TxHash:            "0x74897e278b84cf5f19f3e09f6dd882f5158f98f988a72a2add4054c05bdd9887",
+		QuarantinedAt:     time.Unix(1719470111, 0).UTC(),
+		ReleasedAt:        releasedAt,
+		ExpiresOn:         &expiresOn,
+		ReleasedReason:    "",
+		QuarantinedBy:     "detector",
+		QuarantinedReason: "reason",
+		ReleasedBy:        "",
+	}
+	a1 := &model.Admin{Address: "0xbdA0CF32C6d22d3bC0F1E42abeC21e40519CfE32"}
+	a2 := &model.Admin{Address: "0xe9F2476d1DD71FF0F6E308c076aF99bd20cb8670"}
+
 	// Create snapshot
-	expiresOn := time.Unix(0, 0)
+	now := time.Now().UTC().Unix()
 	th.snapshot = &Snapshot{
-		Timestamp: time.Now(),
-		Admin: []*model.Admin{
-			{Address: "0xbdA0CF32C6d22d3bC0F1E42abeC21e40519CfE32"},
-			{Address: "0xe9F2476d1DD71FF0F6E308c076aF99bd20cb8670"},
-		},
-		Quarantine: []*model.Quarantine{
-			{
-				TxHash:            "0x1c948c35e781f552f2f48008912555d8451e257b454bd81a7a7d1b224b5285dc",
-				QuarantinedAt:     time.Unix(1719470440, 0),
-				ReleasedAt:        time.Unix(1719470555, 0),
-				ExpiresOn:         &expiresOn,
-				ReleasedReason:    "Admin release",
-				QuarantinedBy:     "detector",
-				QuarantinedReason: "reason",
-				ReleasedBy:        "0x4838B106FCe9647Bdf1E7877BF73cE8B0BAD5f97",
-			},
-			{
-				TxHash:            "0x74897e278b84cf5f19f3e09f6dd882f5158f98f988a72a2add4054c05bdd9887",
-				QuarantinedAt:     time.Unix(1719470111, 0),
-				ReleasedAt:        time.Time{},
-				ExpiresOn:         &expiresOn,
-				ReleasedReason:    "",
-				QuarantinedBy:     "detector",
-				QuarantinedReason: "reason",
-				ReleasedBy:        "",
-			},
-		},
+		Timestamp:  now,
+		Admin:      []*model.Admin{a1, a2},
+		Quarantine: []*model.Quarantine{q1, q2},
 	}
 
 	snapshotJSON, err := json.Marshal(th.snapshot)
 	require.NoError(t, err)
 
 	th.compressedSnapshot, err = gzipCompress(snapshotJSON)
+	require.NoError(t, err)
+
+	// Create diff
+	th.diffAddQuarantine = &Diff{Quarantine: []*straymodels.DiffQuarantine{straymodels.NewDiffQuarantine(straymodels.AddAction, q1)}, Timestamp: time.Now().Add(-5 * time.Second).UTC().Unix()}
+	th.diffRemoveQuarantine = &Diff{Quarantine: []*straymodels.DiffQuarantine{straymodels.NewDiffQuarantine(straymodels.RemoveAction, q1)}, Timestamp: now}
+	th.diffAddAdmin = &Diff{Admin: []*straymodels.DiffAdmin{straymodels.NewDiffAdmin(straymodels.AddAction, a1)}, Timestamp: time.Now().Add(5 * time.Second).UTC().Unix()}
+	th.diffRemoveAdmin = &Diff{Admin: []*straymodels.DiffAdmin{straymodels.NewDiffAdmin(straymodels.RemoveAction, a1)}, Timestamp: now}
+
+	diffJSON, err := json.Marshal(th.diffAddQuarantine)
+	require.NoError(t, err)
+
+	th.compressedDiff, err = gzipCompress(diffJSON)
 	require.NoError(t, err)
 
 	return th
@@ -112,7 +135,7 @@ func setupMockS3Success(mockS3 *Mocks3Store, th *testHelper) {
 func createTestSyncer(t *testing.T, mockS3 s3Store) (*SLSDataSyncer, string) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
-	return NewSLSDataSyncer(mockS3, dbPath), dbPath
+	return NewSLSDataSyncer(mockS3, dbPath, nil, common.Address{}), dbPath
 }
 
 func TestNewSLSDataSyncer(t *testing.T) {
@@ -144,7 +167,7 @@ func TestNewSLSDataSyncer(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			syncer := NewSLSDataSyncer(tt.s3Client, tt.dbPath)
+			syncer := NewSLSDataSyncer(tt.s3Client, tt.dbPath, nil, common.Address{})
 			assert.NotNil(t, syncer)
 			assert.Equal(t, tt.s3Client, syncer.s3Client)
 			assert.Equal(t, tt.expectedDBPath, syncer.dbPath)
@@ -210,7 +233,7 @@ func TestSyncSLSDataErrors(t *testing.T) {
 
 			var syncer *SLSDataSyncer
 			if tt.useNilClient {
-				syncer = NewSLSDataSyncer(nil, "test.db")
+				syncer = NewSLSDataSyncer(nil, "test.db", nil, common.Address{})
 			} else {
 				mockS3 := NewMocks3Store(ctrl)
 				tt.setupMock(mockS3, th)
@@ -285,6 +308,250 @@ func TestStoreSnapshotData(t *testing.T) {
 
 	// Verify data was stored correctly
 	verifyStoredData(t, syncer, merkleRoot)
+}
+
+func TestCleanSnapshotData(t *testing.T) {
+	ctx := context.Background()
+	th := setupTestData(t)
+
+	syncer, _ := createTestSyncer(t, nil)
+	err := syncer.initSQLite(ctx)
+	require.NoError(t, err)
+	defer syncer.closeDB()
+
+	merkleRoot := "0x3f5c394d3f3e89ea1a6f51e65f8b5d7cf055c7e8b19e1bc19b1db3b1a424e5e5"
+	err = syncer.storeSnapshotData(ctx, th.snapshot, merkleRoot)
+	assert.NoError(t, err)
+	verifyStoredData(t, syncer, merkleRoot)
+
+	// clean snapshot data
+	err = syncer.cleanSnapshotData(ctx)
+	assert.NoError(t, err)
+
+	admin := []*model.Admin{}
+	err = syncer.db.NewRaw(`SELECT * FROM admin`).Scan(ctx, &admin)
+	assert.NoError(t, err)
+
+	quarantine := []*model.Quarantine{}
+	err = syncer.db.NewRaw(`SELECT * FROM quarantine`).Scan(ctx, &quarantine)
+	assert.NoError(t, err)
+
+	snapshotSyncs := []*SnapshotSync{}
+	err = syncer.db.NewRaw(`SELECT * FROM snapshot_sync`).Scan(ctx, &snapshotSyncs)
+	assert.NoError(t, err)
+
+	assert.Equal(t, 0, len(admin))
+	assert.Equal(t, 0, len(quarantine))
+	assert.Equal(t, 0, len(snapshotSyncs))
+}
+
+func TestLoadSnapshotData(t *testing.T) {
+	ctx := context.Background()
+	th := setupTestData(t)
+
+	syncer, _ := createTestSyncer(t, nil)
+	err := syncer.initSQLite(ctx)
+	require.NoError(t, err)
+	defer syncer.closeDB()
+
+	merkleRoot := "0x3f5c394d3f3e89ea1a6f51e65f8b5d7cf055c7e8b19e1bc19b1db3b1a424e5e5"
+	err = syncer.storeSnapshotData(ctx, th.snapshot, merkleRoot)
+	assert.NoError(t, err)
+	verifyStoredData(t, syncer, merkleRoot)
+
+	// Test happy path
+	snapshot, snapshotSync, err := syncer.loadSnapshotData(ctx)
+	assert.NoError(t, err)
+	assert.Equal(t, merkleRoot, snapshotSync.MerkleRoot)
+	assert.Equal(t, len(th.snapshot.Admin), snapshotSync.AdminCount)
+	assert.Equal(t, len(th.snapshot.Quarantine), snapshotSync.QuarantineCount)
+	assert.Equal(t, th.snapshot.Timestamp, snapshot.Timestamp)
+	assert.Equal(t, th.snapshot.Admin[0], snapshot.Admin[0])
+	assert.Equal(t, th.snapshot.Quarantine[0].TxHash, snapshot.Quarantine[0].TxHash)
+	assert.Equal(t, th.snapshot.Quarantine[0].ReleasedAt.Unix(), snapshot.Quarantine[0].ReleasedAt.Unix())
+
+	// Test quarantine count error by remove quarantine from db
+	_, err = syncer.db.NewRaw("DELETE FROM quarantine WHERE tx_hash = ?", th.snapshot.Quarantine[0].TxHash).Exec(ctx)
+	assert.NoError(t, err)
+	_, _, err = syncer.loadSnapshotData(ctx)
+	assert.ErrorContains(t, err, "quarantine row count mismatch")
+
+	// Test admin count error by remove admin from db
+	_, err = syncer.db.NewRaw("DELETE FROM admin WHERE address = ?", th.snapshot.Admin[0].Address).Exec(ctx)
+	assert.NoError(t, err)
+	_, _, err = syncer.loadSnapshotData(ctx)
+	assert.ErrorContains(t, err, "admin row count mismatch")
+
+	// Test error on fetching snapshot sync
+	_, err = syncer.db.NewRaw("DELETE FROM snapshot_sync WHERE merkle_root = ?", snapshotSync.MerkleRoot).Exec(ctx)
+	assert.NoError(t, err)
+	_, _, err = syncer.loadSnapshotData(ctx)
+	assert.ErrorContains(t, err, "failed to load latest snapshot sync")
+}
+
+func TestDiffAdminExists(t *testing.T) {
+	ctx := t.Context()
+	syncer := SLSDataSyncer{dbPath: filepath.Join(t.TempDir(), "test.db")}
+	err := syncer.initSQLite(ctx)
+	assert.NoError(t, err)
+
+	exists, err := syncer.diffAdminExists(ctx, "0x123")
+	assert.NoError(t, err)
+	assert.False(t, exists)
+
+	_, err = syncer.db.NewInsert().Model(&model.Admin{Address: "0x123"}).ModelTableExpr("admin").Exec(ctx)
+	assert.NoError(t, err)
+
+	exists, err = syncer.diffAdminExists(ctx, "0x123")
+	assert.NoError(t, err)
+	assert.True(t, exists)
+}
+
+func TestDiffQuarantineExists(t *testing.T) {
+	ctx := t.Context()
+	syncer := SLSDataSyncer{dbPath: filepath.Join(t.TempDir(), "test.db")}
+	err := syncer.initSQLite(ctx)
+	assert.NoError(t, err)
+
+	exists, err := syncer.diffQuarantineExists(ctx, "0x123")
+	assert.NoError(t, err)
+	assert.False(t, exists)
+
+	_, err = syncer.db.NewInsert().Model(&model.Quarantine{TxHash: "0x123"}).ModelTableExpr("quarantine").Exec(ctx)
+	assert.NoError(t, err)
+
+	exists, err = syncer.diffQuarantineExists(ctx, "0x123")
+	assert.NoError(t, err)
+	assert.True(t, exists)
+}
+
+func TestLoadDiffData(t *testing.T) {
+	ctx := t.Context()
+	syncer := SLSDataSyncer{dbPath: filepath.Join(t.TempDir(), "test.db")}
+	err := syncer.initSQLite(ctx)
+	assert.NoError(t, err)
+
+	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	past := fixedTime.Add(-5 * time.Second)
+	future := fixedTime.Add(5 * time.Second)
+
+	_, err = syncer.db.NewInsert().Model(&model.Admin{CreatedAt: &past, Address: "0x123"}).ModelTableExpr("admin").Exec(ctx)
+	assert.NoError(t, err)
+	_, err = syncer.db.NewInsert().Model(&model.Admin{CreatedAt: &future, Address: "0x100"}).ModelTableExpr("admin").Exec(ctx)
+	assert.NoError(t, err)
+	_, err = syncer.db.NewInsert().Model(&model.Quarantine{QuarantinedAt: past, TxHash: "0x123"}).ModelTableExpr("quarantine").Exec(ctx)
+	assert.NoError(t, err)
+	_, err = syncer.db.NewInsert().Model(&model.Quarantine{QuarantinedAt: future, TxHash: "0x100"}).ModelTableExpr("quarantine").Exec(ctx)
+	assert.NoError(t, err)
+
+	// return all
+	diff, err := syncer.loadDiffData(ctx, nil)
+	assert.NoError(t, err)
+	assert.Len(t, diff.Admin, 2)
+	assert.Len(t, diff.Quarantine, 2)
+
+	// return latest
+	diff, err = syncer.loadDiffData(ctx, &fixedTime)
+	assert.NoError(t, err)
+	assert.Len(t, diff.Quarantine, 1)
+	assert.Len(t, diff.Admin, 1)
+}
+
+func TestCleanDiffData(t *testing.T) {
+	ctx := t.Context()
+	syncer := SLSDataSyncer{dbPath: filepath.Join(t.TempDir(), "test.db")}
+	err := syncer.initSQLite(ctx)
+	assert.NoError(t, err)
+
+	_, err = syncer.db.NewInsert().Model(&model.Admin{Address: "0x123"}).ModelTableExpr("admin").Exec(ctx)
+	assert.NoError(t, err)
+	_, err = syncer.db.NewInsert().Model(&model.Quarantine{TxHash: "0x123"}).ModelTableExpr("quarantine").Exec(ctx)
+	assert.NoError(t, err)
+
+	// Sanity check that setup is correct
+	var count int
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM admin`).Scan(ctx, &count)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, count)
+
+	// Clean data
+	err = syncer.cleanDiffData(ctx)
+	assert.NoError(t, err)
+
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM admin`).Scan(ctx, &count)
+	assert.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM quarantine`).Scan(ctx, &count)
+	assert.NoError(t, err)
+	assert.Equal(t, 0, count)
+}
+
+func TestStoreDiffData(t *testing.T) {
+	ctx := t.Context()
+	syncer := SLSDataSyncer{dbPath: filepath.Join(t.TempDir(), "test.db")}
+	err := syncer.initSQLite(ctx)
+	assert.NoError(t, err)
+
+	now := time.Now().UTC().Add(-1 * time.Second)
+	diff := &Diff{
+		Timestamp:  now.Unix(),
+		Admin:      []*models.DiffAdmin{{Address: "0xabc", Action: models.AddAction}},
+		Quarantine: []*models.DiffQuarantine{{TxHash: "0xdead", QuarantinedAt: now.Unix(), Action: models.AddAction}},
+	}
+
+	err = syncer.storeDiffData(ctx, diff)
+	assert.NoError(t, err)
+
+	// Verify admin inserted
+	var adminCount int
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM admin WHERE created_on < ?`, time.Now().UTC()).Scan(ctx, &adminCount)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, adminCount)
+
+	// Verify quarantine inserted
+	var quarantineCount int
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM quarantine WHERE quarantined_at < ?`, time.Now().UTC()).Scan(ctx, &quarantineCount)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, quarantineCount)
+
+	// Test ErrAddAdmin
+	diff = &Diff{Timestamp: now.Unix(), Admin: []*models.DiffAdmin{{Address: "0xabc", Action: models.AddAction}}}
+	err = syncer.storeDiffData(ctx, diff)
+	assert.Error(t, err)
+	assert.ErrorIs(t, err, models.ErrAddAdmin)
+
+	// Test ErrUpdateAdmin
+	diff = &Diff{Timestamp: now.Unix(), Admin: []*models.DiffAdmin{{Address: "0xmissing", Action: models.UpdateAction}}}
+	err = syncer.storeDiffData(ctx, diff)
+	assert.Error(t, err)
+	assert.ErrorIs(t, err, models.ErrUpdateAdmin)
+
+	// Test ErrRemoveAdmin
+	diff = &Diff{Timestamp: now.Unix(), Admin: []*models.DiffAdmin{{Address: "0xmissing", Action: models.RemoveAction}}}
+	err = syncer.storeDiffData(ctx, diff)
+	assert.Error(t, err)
+	assert.ErrorIs(t, err, models.ErrRemoveAdmin)
+
+	// Test UpdateQuarantine
+	diff = &Diff{Timestamp: now.Add(-2 * time.Second).Unix(), Quarantine: []*models.DiffQuarantine{{TxHash: "0xdead", ReleasedReason: "test", Action: models.UpdateAction}}}
+	err = syncer.storeDiffData(ctx, diff)
+	assert.NoError(t, err)
+
+	var q []*model.Quarantine
+	err = syncer.db.NewRaw(`SELECT * FROM quarantine`).Scan(ctx, &q)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, len(q))
+	assert.Equal(t, "test", q[0].ReleasedReason)
+
+	// Test RemoveQuarantine
+	diff = &Diff{Quarantine: []*models.DiffQuarantine{{TxHash: "0xdead", Action: models.RemoveAction}}}
+	err = syncer.storeDiffData(ctx, diff)
+	assert.NoError(t, err)
+
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM quarantine`).Scan(ctx, &quarantineCount)
+	assert.NoError(t, err)
+	assert.Equal(t, 0, quarantineCount)
 }
 
 func TestSyncSLSDataFullWorkflow(t *testing.T) {
@@ -420,8 +687,8 @@ func TestUploadGzipJSON(t *testing.T) {
 	t.Run("upload snapshot to s3", func(t *testing.T) {
 		key := "snapshot/snapshot.json.gz"
 		snapshot := Snapshot{
-			Timestamp: fixedTime,
-			Admin: []*model.Admin{{CreatedAt: &fixedTime, Reference: "admin", Address: "0x0"}},
+			Timestamp: fixedTime.Unix(),
+			Admin:     []*model.Admin{{CreatedAt: &fixedTime, Reference: "admin", Address: "0x0"}},
 			Quarantine: []*model.Quarantine{{},
 				{
 					ExpiresOn:         &fixedTime,
@@ -479,11 +746,11 @@ func TestUploadGzipJSON(t *testing.T) {
 			Ch chan int
 			Fn func() string
 		}
-		
+
 		slogHandler := &MockSlogHandler{}
 		logger := log.NewLogger(slogHandler)
 		mockS3Client := NewMocks3Store(ctrl)
-		
+
 		err := uploadGzipJSON(t.Context(), logger, mockS3Client, &Bad{}, key)
 		assert.NotNil(t, err)
 
@@ -540,4 +807,223 @@ func TestStructToGzipJSON(t *testing.T) {
 		var ute *json.UnsupportedTypeError
 		assert.ErrorAs(t, err, &ute)
 	})
+}
+
+func TestIncrementalDiffSyncErrors(t *testing.T) {
+	ctx := t.Context()
+	syncer := NewSLSDataSyncer(nil, "test-path", nil, common.Address{})
+	err := syncer.IncrementalDiffSync(ctx, MetadataFile{}, *NewMerklerootGenerator())
+	assert.ErrorIs(t, err, ErrS3ClientMissing)
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	mockS3Client := NewMocks3Store(ctrl)
+	syncer = NewSLSDataSyncer(mockS3Client, "test-path", nil, common.Address{})
+	err = syncer.IncrementalDiffSync(ctx, MetadataFile{}, *NewMerklerootGenerator())
+	assert.ErrorIs(t, err, ErrRPCClientMissing)
+
+	syncer = NewSLSDataSyncer(mockS3Client, "test-path", &MockrpcClient{}, common.Address{})
+	err = syncer.IncrementalDiffSync(ctx, MetadataFile{}, *NewMerklerootGenerator())
+	assert.ErrorIs(t, err, ErrDBNotInitialized)
+}
+
+func TestIncrementalDiffSync(t *testing.T) {
+	ctx := t.Context()
+
+	ctrl := gomock.NewController(t)
+	t.Cleanup(ctrl.Finish)
+	mockS3Client := NewMocks3Store(ctrl)
+
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "test.db")
+	syncer := NewSLSDataSyncer(mockS3Client, dbPath, nil, common.Address{})
+	err := syncer.initSQLite(ctx)
+	assert.NoError(t, err)
+	defer syncer.closeDB()
+
+	// Create data
+	expiresOn := time.Unix(0, 0).UTC()
+	releasedAt := time.Time{}.UTC()
+	q1 := &model.Quarantine{
+		TxHash:            "0x1c948c35e781f552f2f48008912555d8451e257b454bd81a7a7d1b224b5285ff",
+		QuarantinedAt:     time.Unix(1719470440, 0).UTC(),
+		ReleasedAt:        time.Unix(1719470555, 0).UTC(),
+		ExpiresOn:         &expiresOn,
+		ReleasedReason:    "Admin release",
+		QuarantinedBy:     "detector",
+		QuarantinedReason: "reason",
+		ReleasedBy:        "0x4838B106FCe9647Bdf1E7877BF73cE8B0BAD5f97",
+	}
+	q2 := &model.Quarantine{
+		TxHash:            "0x74897e278b84cf5f19f3e09f6dd882f5158f98f988a72a2add4054c05bdd9887",
+		QuarantinedAt:     time.Unix(1719470111, 0).UTC(),
+		ReleasedAt:        releasedAt,
+		ExpiresOn:         &expiresOn,
+		ReleasedReason:    "",
+		QuarantinedBy:     "detector",
+		QuarantinedReason: "reason",
+		ReleasedBy:        "",
+	}
+	a1 := &model.Admin{Address: "0xbdA0CF32C6d22d3bC0F1E42abeC21e40519CfE32"}
+	a2 := &model.Admin{Address: "0xe9F2476d1DD71FF0F6E308c076aF99bd20cb8670"}
+
+	// Create snapshot
+	snapshotTime := time.Now().UTC()
+	snapshot := &Snapshot{
+		Timestamp:  snapshotTime.Unix(),
+		Admin:      []*model.Admin{a2},
+		Quarantine: []*model.Quarantine{q1},
+	}
+
+	merkleRootGenerator := NewMerklerootGenerator()
+	_, err = merkleRootGenerator.ApplySnapshot(snapshot)
+	assert.NoError(t, err)
+	snapshotMerkleRoot := merkleRootGenerator.GetMerkleRoot()
+
+	err = syncer.storeSnapshotData(ctx, snapshot, snapshotMerkleRoot)
+	assert.NoError(t, err)
+
+	metadata := MetadataFile{
+		LatestSnapshot: SnapshotInfo{
+			Path:       "https://sls.s3.eu-west-1.amazonaws.com/snapshots/" + snapshotMerkleRoot + ".json.gz",
+			Timestamp:  snapshotTime.Unix(),
+			MerkleRoot: snapshotMerkleRoot,
+		},
+	}
+
+	// Create diffs
+
+	// Diffs with older timestamp < snapshot.timestamp. These diffs are not reflected in the incremental sync state
+	diffRemoveQ1 := &Diff{Quarantine: []*straymodels.DiffQuarantine{straymodels.NewDiffQuarantine(straymodels.RemoveAction, q1)}, Timestamp: snapshotTime.Add(-5 * time.Second).Unix()}
+
+	// Diffs with timestamp > snapshot.timestamp. These diffs are used in the incremental sync
+	diffAddQ1 := &Diff{Quarantine: []*straymodels.DiffQuarantine{straymodels.NewDiffQuarantine(straymodels.AddAction, q1)}, Timestamp: snapshotTime.Add(1 * time.Second).Unix()}
+	diffAddA1 := &Diff{Admin: []*straymodels.DiffAdmin{straymodels.NewDiffAdmin(straymodels.AddAction, a1)}, Timestamp: snapshotTime.Add(3 * time.Second).Unix()}
+	diffAddQ2 := &Diff{Quarantine: []*straymodels.DiffQuarantine{straymodels.NewDiffQuarantine(straymodels.AddAction, q2)}, Timestamp: snapshotTime.Add(2 * time.Second).Unix()}
+	diffRemoveQ2 := &Diff{Quarantine: []*straymodels.DiffQuarantine{straymodels.NewDiffQuarantine(straymodels.RemoveAction, q2)}, Timestamp: snapshotTime.Add(4 * time.Second).Unix()}
+	diffRemoveA1 := &Diff{Admin: []*straymodels.DiffAdmin{straymodels.NewDiffAdmin(straymodels.RemoveAction, a1)}, Timestamp: snapshotTime.Add(5 * time.Second).Unix()}
+
+	diffs := []*Diff{diffRemoveQ1, diffAddQ1, diffAddA1, diffAddQ2, diffRemoveQ2, diffRemoveA1}
+	diffMerkleRoots := []string{}
+	mockCall := &gomock.Call{}
+	for idx, diff := range diffs {
+		if idx > 1 {
+			_, err = merkleRootGenerator.ApplyDiff(diff)
+		}
+		diffMerkleRoot := merkleRootGenerator.GetMerkleRoot()
+		diffMerkleRoots = append(diffMerkleRoots, diffMerkleRoot)
+
+		// mock S3 diff fetch
+		diffJSON, err := json.Marshal(diff)
+		assert.NoError(t, err)
+		compressedDiff, err := gzipCompress(diffJSON)
+		assert.NoError(t, err)
+
+		if idx > 0 {
+			keyS3 := filepath.Join(DiffBucket, diffMerkleRoot+".json.gz")
+			mockCall = mockS3Client.EXPECT().Get(ctx, keyS3).Times(1).Return(compressedDiff, nil).After(mockCall)
+		}
+	}
+	latest := merkleRootGenerator.GetMerkleRoot()
+
+	// Add diffs to metadata
+	for idx := range len(diffs) {
+		diffsIdx := len(diffs) - 1 - idx
+		metadata.Diffs = append(metadata.Diffs, DiffInfo{
+			Path:       "https://sls.s3.eu-west-1.amazonaws.com/diffs/" + diffMerkleRoots[diffsIdx] + ".json.gz",
+			Timestamp:  diffs[diffsIdx].Timestamp,
+			MerkleRoot: diffMerkleRoots[diffsIdx],
+		})
+	}
+
+	// mock contract call
+	mockRPC := NewMockrpcClient(ctrl)
+	mockRPC.EXPECT().CallContext(gomock.Any(), gomock.Any(), "eth_call", gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, result any, method string, args ...any) error {
+		resPtr := result.(*string)
+		*resPtr = latest
+		return nil
+	})
+	contractAddr := common.HexToAddress("0x8464135c8F25Da09e49BC8782676a84730C318bC")
+	syncer.rpc = mockRPC
+	syncer.merklerootContract = contractAddr
+
+	err = syncer.IncrementalDiffSync(ctx, metadata, *NewMerklerootGenerator())
+	assert.NoError(t, err)
+
+	// Verify local storage
+	var adminCount int
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM admin`).Scan(ctx, &adminCount)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, adminCount) // a2 remains
+
+	// Verify quarantine inserted
+	var quarantineCount int
+	err = syncer.db.NewRaw(`SELECT COUNT(*) FROM quarantine`).Scan(ctx, &quarantineCount)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, quarantineCount) // q1 remains
+}
+
+func TestGetContractMerkleRoot(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockRPC := NewMockrpcClient(ctrl)
+	contractAddr := common.HexToAddress("0x8464135c8F25Da09e49BC8782676a84730C318bC")
+	fakeMerkleRoot := common.Hex2Bytes("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	assert.Equal(t, 32, len(fakeMerkleRoot))         // sanity check
+	expectedCallData := common.Hex2Bytes("49590657") // Expected call data
+
+	mockRPC.EXPECT().CallContext(gomock.Any(), gomock.Any(), "eth_call", gomock.Any(), "latest").DoAndReturn(func(ctx context.Context, result any, method string, args ...any) error {
+		params := map[string]any{
+			"to":   contractAddr.Hex(),
+			"data": expectedCallData,
+		}
+		callDataArg := params["data"].([]byte)
+
+		assert.Equal(t, contractAddr.Hex(), params["to"])
+		assert.Equal(t, expectedCallData, callDataArg)
+
+		resPtr := result.(*string)
+		resPtrValue := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		*resPtr = resPtrValue
+		return nil
+	})
+
+	syncer := &SLSDataSyncer{
+		rpc:                mockRPC,
+		merklerootContract: contractAddr,
+	}
+
+	merkleRoot, err := syncer.getContractMerkleRoot(t.Context())
+	assert.NoError(t, err)
+	assert.Equal(t, "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", merkleRoot)
+}
+
+func TestGetContractMerkleRootErrors(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockRPC := NewMockrpcClient(ctrl)
+
+	// test call context error
+	mockRPC.EXPECT().CallContext(gomock.Any(), gomock.Any(), "eth_call", gomock.Any(), "latest").Return(assert.AnError)
+	contractAddr := common.HexToAddress("0x8464135c8F25Da09e49BC8782676a84730C318bC")
+	syncer := &SLSDataSyncer{
+		rpc:                mockRPC,
+		merklerootContract: contractAddr,
+	}
+
+	_, err := syncer.getContractMerkleRoot(t.Context())
+	assert.Error(t, err)
+
+	// test false length in return value
+	mockRPC.EXPECT().CallContext(gomock.Any(), gomock.Any(), "eth_call", gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, result any, method string, args ...any) error {
+		// Write fake Merkle root into result pointer
+		resPtr := result.(*string)
+		*resPtr = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		return nil
+	})
+
+	_, err = syncer.getContractMerkleRoot(t.Context())
+	assert.True(t, errors.Is(err, ErrUnexpectedLength))
 }

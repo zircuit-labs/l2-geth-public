@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/zircuit-labs/l2-geth/common"
 	slsCommon "github.com/zircuit-labs/l2-geth/core/sls-common"
 	"github.com/zircuit-labs/l2-geth/core/sls-common/model"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/sync/errgroup"
 )
 
-func TestGetStray(t *testing.T) {
+func TestSetupStray(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 
@@ -69,10 +70,10 @@ func TestGetStray(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stray, err := GetStray(t.Context(), nil, GetMode(tt.enableStray, tt.enableSLSDataSync), tt.snapShotGenerator, nil, nil)
+			stray, err := SetupStray(StrayConfig{}, GetMode(tt.enableStray, tt.enableSLSDataSync), tt.snapShotGenerator, nil, nil)
 			assert.ErrorIs(t, err, tt.expectedErr)
 			if stray != nil {
-				assert.Equal(t, defaultSnapshotIntervalLimit, stray.config.snapshotIntervalLimit)
+				assert.Equal(t, defaultSnapshotIntervalLimit, stray.config.SnapshotIntervalLimit)
 			}
 		})
 	}
@@ -97,7 +98,7 @@ func TestNewDiffAndMetadata(t *testing.T) {
 		{
 			name: "invoke RemoveDiffQuarantines on txHashes input",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).AnyTimes().Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).AnyTimes().Return(nil)
 				diffGenMock.EXPECT().RemoveDiffQuarantines(gomock.Any()).Times(1).Return(nil)
 				metaGenMock.EXPECT().NewMetadata().Times(1).Return(nil)
 			},
@@ -107,7 +108,7 @@ func TestNewDiffAndMetadata(t *testing.T) {
 		{
 			name: "invoke AddDiffQuarantines on quarantines input",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).AnyTimes().Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).AnyTimes().Return(nil)
 				diffGenMock.EXPECT().AddDiffQuarantines(gomock.Any()).Times(1).Return(nil)
 				metaGenMock.EXPECT().NewMetadata().Times(1).Return(nil)
 			},
@@ -117,7 +118,7 @@ func TestNewDiffAndMetadata(t *testing.T) {
 		{
 			name: "invoke AddDiffAdmins on admins input",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).AnyTimes().Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).AnyTimes().Return(nil)
 				diffGenMock.EXPECT().AddDiffAdmins(gomock.Any()).Times(1).Return(nil)
 				metaGenMock.EXPECT().NewMetadata().Times(1).Return(nil)
 			},
@@ -128,7 +129,7 @@ func TestNewDiffAndMetadata(t *testing.T) {
 		{
 			name: "invoke RemoveDiffAdmins on admins input",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).AnyTimes().Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).AnyTimes().Return(nil)
 				diffGenMock.EXPECT().RemoveDiffAdmins(gomock.Any()).Times(1).Return(nil)
 				metaGenMock.EXPECT().NewMetadata().Times(1).Return(nil)
 			},
@@ -138,7 +139,7 @@ func TestNewDiffAndMetadata(t *testing.T) {
 		{
 			name: "error in RemoveDiffQuarantines",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).AnyTimes().Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).AnyTimes().Return(nil)
 				diffGenMock.EXPECT().RemoveDiffQuarantines(gomock.Any()).Times(1).Return(testErr1)
 				metaGenMock.EXPECT().NewMetadata().Times(0).Return(nil)
 			},
@@ -148,7 +149,7 @@ func TestNewDiffAndMetadata(t *testing.T) {
 		{
 			name: "catch context error",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).AnyTimes().Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).AnyTimes().Return(nil)
 				metaGenMock.EXPECT().NewMetadata().Times(1).DoAndReturn(func() error {
 					time.Sleep(1 * time.Second)
 					return nil
@@ -160,16 +161,16 @@ func TestNewDiffAndMetadata(t *testing.T) {
 		{
 			name: "errors in NewMetadata",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).AnyTimes().Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).AnyTimes().Return(nil)
 				metaGenMock.EXPECT().NewMetadata().AnyTimes().Return(testErr2)
 			},
 			data:        nil,
 			expectedErr: testErr2,
 		},
 		{
-			name: "invoke TakeNewSnapshot",
+			name: "invoke NewSnapshot",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).Times(1).Return(nil)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).Times(1).Return(nil)
 				metaGenMock.EXPECT().NewMetadata().AnyTimes().Return(nil)
 			},
 			data:        nil,
@@ -177,9 +178,9 @@ func TestNewDiffAndMetadata(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			name: "error in TakeNewSnapshot",
+			name: "error in NewSnapshot",
 			mocks: func(diffGenMock *MockdiffGenerator, metaGenMock *MockmetadataGenerator, snapGenMock *MocksnapshotGenerator) {
-				snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).Times(1).Return(testErr1)
+				snapGenMock.EXPECT().NewSnapshot(gomock.Any()).Times(1).Return(testErr1)
 			},
 			data:        nil,
 			newSnapshot: true,
@@ -198,7 +199,7 @@ func TestNewDiffAndMetadata(t *testing.T) {
 			metadataGenMock := NewMockmetadataGenerator(ctrl)
 			tt.mocks(diffGenMock, metadataGenMock, snapshotGenMock)
 
-			stray, err := GetStray(ctx, nil, ModeDisabled, snapshotGenMock, metadataGenMock, diffGenMock)
+			stray, err := SetupStray(StrayConfig{}, ModeDisabled, snapshotGenMock, metadataGenMock, diffGenMock)
 			assert.NoError(t, err)
 
 			stray.NewDiffAndMetadata(g, gCtx, tt.data, tt.add, tt.newSnapshot)
@@ -237,8 +238,8 @@ func TestCheckCounter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
-			strayConfig := &StrayConfig{snapshotIntervalLimit: tt.intervalLimit}
-			stray, err := GetStray(ctx, strayConfig, ModeDisabled, snapshotGenMock, nil, nil)
+			strayConfig := StrayConfig{SnapshotIntervalLimit: tt.intervalLimit}
+			stray, err := SetupStray(strayConfig, ModeDisabled, snapshotGenMock, nil, nil)
 			assert.NoError(t, err)
 
 			newSnapshot := stray.CheckCounter(ctx)
@@ -260,7 +261,7 @@ func TestUpdateStateEarlyReturn(t *testing.T) {
 	enableSLSDataSync := true
 
 	// no need to add metadataGenerator mock because its not called in this test
-	stray, err := GetStray(t.Context(), nil, GetMode(enableStray, enableSLSDataSync), snapGenMock, nil, diffGenMock)
+	stray, err := SetupStray(StrayConfig{}, GetMode(enableStray, enableSLSDataSync), snapGenMock, nil, diffGenMock)
 	assert.NoError(t, err)
 	assert.Equal(t, ModeReplica, stray.mode)
 
@@ -269,8 +270,25 @@ func TestUpdateStateEarlyReturn(t *testing.T) {
 
 	// making sure the following methods are not called because of early return due to replica mode
 	diffGenMock.EXPECT().AddDiffQuarantines(gomock.Any()).Times(0)
-	snapGenMock.EXPECT().TakeNewSnapshot(gomock.Any()).Times(0)
+	snapGenMock.EXPECT().NewSnapshot(gomock.Any()).Times(0)
 
 	err = stray.updateState(t.Context(), input, false)
 	assert.NoError(t, err)
+}
+
+func TestGetStray(t *testing.T) {
+	stray := GetStray()
+	assert.NotNil(t, stray)
+}
+
+func TestSetDataSyncer(t *testing.T) {
+	stray := GetStray()
+	assert.Nil(t, stray.dataSyncer)
+
+	err := SetDataSyncer(nil)
+	assert.ErrorIs(t, err, ErrNoDataSyncer)
+
+	syncer := NewSLSDataSyncer(nil, "test.db", nil, common.Address{})
+	SetDataSyncer(syncer)
+	assert.NotNil(t, stray.dataSyncer)
 }

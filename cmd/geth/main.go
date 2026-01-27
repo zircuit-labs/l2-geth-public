@@ -248,6 +248,8 @@ func init() {
 		verkleCommand,
 		// See zktrie.go
 		zktrieCommand,
+		// See sls.go,
+		slsCommand,
 	}
 	sort.Sort(cli.CommandsByName(app.Commands))
 

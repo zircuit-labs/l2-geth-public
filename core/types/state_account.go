@@ -24,7 +24,7 @@ import (
 	"github.com/zircuit-labs/l2-geth/rlp"
 )
 
-//go:generate go run ../../rlp/rlpgen -type StateAccount -out gen_account_rlp.go
+//go:generate go tool github.com/zircuit-labs/l2-geth/rlp/rlpgen -type StateAccount -out gen_account_rlp.go
 
 // StateAccount is the Ethereum consensus representation of accounts.
 // These objects are stored in the main account trie.

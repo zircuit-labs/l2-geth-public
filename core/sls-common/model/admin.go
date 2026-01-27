@@ -17,6 +17,10 @@ type Admin struct {
 	CreatedAt     *time.Time `bun:"created_on,type:timestamptz" json:"-"`
 }
 
+func (a *Admin) GetIdentifier() string {
+	return a.Address
+}
+
 type TimeOrderedAdmin Admin
 
 func (t TimeOrderedAdmin) UnWrap() Admin {

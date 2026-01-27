@@ -113,11 +113,9 @@ func (mr *MockTXProcessorMockRecorder) IsAddressWaiting(addr any) *gomock.Call {
 }
 
 // ProcessTransactions mocks base method.
-func (m *MockTXProcessor) ProcessTransactions(ctx context.Context, addr common.Address, transactions types.Transactions) types.Transactions {
+func (m *MockTXProcessor) ProcessTransactions(ctx context.Context, addr common.Address, transactions types.Transactions) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ProcessTransactions", ctx, addr, transactions)
-	ret0, _ := ret[0].(types.Transactions)
-	return ret0
+	m.ctrl.Call(m, "ProcessTransactions", ctx, addr, transactions)
 }
 
 // ProcessTransactions indicates an expected call of ProcessTransactions.

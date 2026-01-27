@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"os"
 	"sync/atomic"
 	"time"
 
@@ -32,6 +31,7 @@ import (
 	"github.com/zircuit-labs/l2-geth/core"
 	slsCommon "github.com/zircuit-labs/l2-geth/core/sls-common"
 	sls "github.com/zircuit-labs/l2-geth/core/sls-public"
+	"github.com/zircuit-labs/l2-geth/core/sls-public/evmlimiter"
 	"github.com/zircuit-labs/l2-geth/core/state"
 	"github.com/zircuit-labs/l2-geth/core/stateless"
 	"github.com/zircuit-labs/l2-geth/core/txpool"
@@ -178,9 +178,7 @@ func (miner *Miner) generateWork(genParam *generateParams) *newPayloadResult {
 
 	misc.EnsureCreate2Deployer(miner.chainConfig, work.header.Time, work.state)
 
-	var (
-		depositExclusionList []common.Hash
-	)
+	var depositExclusionList []common.Hash
 
 	for i, tx := range genParam.txs {
 		// save snapshot for accumulated block limit
@@ -194,7 +192,7 @@ func (miner *Miner) generateWork(genParam *generateParams) *newPayloadResult {
 		txM := &transactionAndMeta{tx: tx, mustInclude: mustIncludeTx(work, tx, i)}
 		_, err := miner.commitTransaction(work, txM)
 
-		// check if the error is coming from whalekiller
+		// check if there is an evm limiter error
 		if vm.IsEVMLimitError(err) {
 			// Restore accumulated block limit for deposits
 			if limiter != nil {
@@ -443,7 +441,6 @@ func (miner *Miner) prepareWork(genParams *generateParams) (*environment, error)
 
 // makeEnv creates a new environment for the sealing block.
 func (miner *Miner) makeEnv(parent *types.Header, header *types.Header, coinbase common.Address, witness bool, rpcCtx context.Context, checkTransactions bool) (*environment, error) {
-
 	// Retrieve the parent state to execute on top and start a prefetcher for
 	// the miner to speed block sealing up a bit.
 	state, err := miner.chain.StateAt(parent.Root)
@@ -473,9 +470,9 @@ func (miner *Miner) makeEnv(parent *types.Header, header *types.Header, coinbase
 
 	if checkTransactions {
 		// Only create limiter if enabled (default: enabled)
-		if disabled := os.Getenv(vm.WhalekillerLimitsDisabledEnv); disabled != "true" && disabled != "1" {
-			limiterCfg := vm.BuildLimitConfig()
-			limiter := vm.NewEVMLimiter(limiterCfg)
+		if evmlimiter.WhalekillerLimitsEnabled() {
+			limiterCfg := evmlimiter.BuildLimitConfig()
+			limiter := evmlimiter.NewEVMLimiter(limiterCfg)
 			evm.SetExecutionLimiter(limiter)
 		}
 	}
@@ -563,7 +560,6 @@ func (miner *Miner) applyTransaction(env *environment, txM *transactionAndMeta) 
 
 	var receipt *types.Receipt
 	receipt, err = core.ApplyTransaction(env.evm, env.gasPool, env.state, env.header, tx, &env.header.GasUsed)
-
 	if err != nil {
 		env.state.RevertToSnapshot(snap)
 		env.gasPool.SetGas(gp)
@@ -663,8 +659,14 @@ func (miner *Miner) commitTransactions(env *environment, txs *transactionsByPric
 			miner.backend.TxPool().RemoveTx(tx.Hash(), true, true)
 
 		case vm.IsEVMBlockLimitError(err):
-			// Block-level limit: tx is OK in principle, but not in this block.
-			log.Trace("Deferring transaction due to block-level limit", "hash", ltx.Hash, "sender", from, "err", err)
+			// Block-level limit: tx is OK individually, but not in this block.
+			// If this tx is the only user tx (the only other tx is the system tx) and it hits the block limit, it is not compatible with any block. Drop it.
+			if env.tcount == 1 && types.ProtocolTx(0, env.txs[0], env.txs[0].From()) && !tx.IsSystemTx() && !tx.IsDepositTx() { // The tx cannot be a system or deposit tx, but better to check for future compatibility.
+				log.Warn("Dropping tx due to block-level limit in system-only block", "hash", ltx.Hash, "sender", from, "err", err)
+				miner.backend.TxPool().RemoveTx(tx.Hash(), true, true)
+			} else {
+				log.Trace("Deferring transaction due to block-level limit", "hash", ltx.Hash, "sender", from, "err", err)
+			}
 			txs.Pop()
 
 		case errors.Is(err, core.ErrGasLimitReached):

@@ -27,8 +27,26 @@ import (
 	"github.com/zircuit-labs/l2-geth/core/tracing"
 	"github.com/zircuit-labs/l2-geth/core/types"
 	"github.com/zircuit-labs/l2-geth/crypto"
+	"github.com/zircuit-labs/l2-geth/log"
 	"github.com/zircuit-labs/l2-geth/params"
 )
+
+// ExecutionLimiter represents a strategy for enforcing execution limits within the EVM.
+type ExecutionLimiter interface {
+	ResetTx()
+	TrackOpcode(op OpCode, gasUsed uint64) error
+	TrackPrecompile(addr common.Address, gasUsed uint64) error
+	TakeBlockLimitSnapshot()
+	RestoreBlockLimitToSnapshot()
+}
+
+func OpcodeLimitError(op OpCode, scope LimiterScope, limit uint64) error {
+	return &ErrOpcodeLimit{Opcode: op, Scope: scope, Limit: limit}
+}
+
+func PrecompileLimitError(addr common.Address, scope LimiterScope, limit uint64) error {
+	return &ErrPrecompileLimit{Address: addr, Scope: scope, Limit: limit}
+}
 
 type (
 	// CanTransferFunc is the signature of a transfer guard function
@@ -207,6 +225,11 @@ func (evm *EVM) ExecutionLimiter() ExecutionLimiter {
 	return evm.executionLimiter
 }
 
+// LimitError returns any execution limit error encountered during the current tx.
+func (evm *EVM) LimitError() error {
+	return evm.limitError
+}
+
 // OP-Stack addition
 func (evm *EVM) maybeOverrideCaller(caller common.Address) common.Address {
 	if evm.Config.CallerOverride != nil {
@@ -223,10 +246,17 @@ func (evm *EVM) executePrecompile(addr common.Address, p PrecompiledContract, in
 	output, remaining, err := RunPrecompiledContract(p, input, suppliedGas, evm.Config.Tracer)
 	if evm.executionLimiter != nil {
 		gasUsed := suppliedGas - remaining
-		if err := evm.executionLimiter.TrackPrecompile(addr, gasUsed); err != nil {
+		if limitErrorLocal := evm.executionLimiter.TrackPrecompile(addr, gasUsed); limitErrorLocal != nil {
 			// Store the limit error so it can be checked in the interpreter loop
-			evm.limitError = err
-			return nil, remaining, err
+			evm.limitError = limitErrorLocal
+			log.Debug("Precompile hit execution limit",
+				"precompile", addr,
+				"suppliedGas", suppliedGas,
+				"gasUsed", gasUsed,
+				"remaining", remaining,
+				"inputLen", len(input),
+				"error", limitErrorLocal,
+			)
 		}
 	}
 	if err != nil {

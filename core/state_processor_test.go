@@ -18,6 +18,7 @@ package core
 
 import (
 	"crypto/ecdsa"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -30,7 +31,9 @@ import (
 	"github.com/zircuit-labs/l2-geth/consensus/misc/eip1559"
 	"github.com/zircuit-labs/l2-geth/consensus/misc/eip4844"
 	"github.com/zircuit-labs/l2-geth/core/rawdb"
+	"github.com/zircuit-labs/l2-geth/core/state"
 	"github.com/zircuit-labs/l2-geth/core/types"
+	"github.com/zircuit-labs/l2-geth/core/vm"
 	"github.com/zircuit-labs/l2-geth/crypto"
 	"github.com/zircuit-labs/l2-geth/params"
 	"github.com/zircuit-labs/l2-geth/trie"
@@ -124,7 +127,7 @@ func TestStateProcessorErrors(t *testing.T) {
 					},
 				},
 			}
-			blockchain, _ = NewBlockChain(db, gspec, beacon.New(ethash.NewFaker()), nil)
+			blockchain, _  = NewBlockChain(db, gspec, beacon.New(ethash.NewFaker()), nil)
 			tooBigInitCode = [params.MaxInitCodeSize + 1]byte{}
 		)
 
@@ -378,6 +381,151 @@ func TestStateProcessorErrors(t *testing.T) {
 				t.Errorf("test %d:\nhave \"%v\"\nwant \"%v\"\n", i, have, want)
 			}
 		}
+	}
+}
+
+type testLimiter struct {
+	opcodeErr     error
+	precompileErr error
+}
+
+func (l *testLimiter) ResetTx() {}
+
+func (l *testLimiter) TrackOpcode(op vm.OpCode, gasUsed uint64) error {
+	return l.opcodeErr
+}
+
+func (l *testLimiter) TrackPrecompile(addr common.Address, gasUsed uint64) error {
+	return l.precompileErr
+}
+
+func (l *testLimiter) TakeBlockLimitSnapshot() {}
+
+func (l *testLimiter) RestoreBlockLimitToSnapshot() {}
+
+func newTestEVM(t *testing.T, alloc types.GenesisAlloc) (*vm.EVM, *state.StateDB, *types.Header, *BlockChain) {
+	t.Helper()
+
+	db := rawdb.NewMemoryDatabase()
+	gspec := &Genesis{
+		Config: params.TestChainConfig,
+		Alloc:  alloc,
+	}
+	chain, err := NewBlockChain(db, gspec, beacon.New(ethash.NewFaker()), nil)
+	if err != nil {
+		t.Fatalf("failed to create chain: %v", err)
+	}
+	statedb, err := chain.State()
+	if err != nil {
+		chain.Stop()
+		t.Fatalf("failed to create state: %v", err)
+	}
+	header := &types.Header{
+		Number:     big.NewInt(1),
+		GasLimit:   30_000_000,
+		Time:       1,
+		BaseFee:    big.NewInt(params.InitialBaseFee),
+		Difficulty: big.NewInt(0),
+	}
+	coinbase := common.Address{}
+	blockContext := NewEVMBlockContext(header, chain, &coinbase, gspec.Config, statedb)
+	evm := vm.NewEVM(blockContext, statedb, gspec.Config, vm.Config{})
+	return evm, statedb, header, chain
+}
+
+func TestApplyTransactionWithEVM_OpcodeLimitError(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("failed to create key: %v", err)
+	}
+	from := crypto.PubkeyToAddress(key.PublicKey)
+	contractAddr := common.HexToAddress("0x00000000000000000000000000000000000000cc")
+
+	alloc := types.GenesisAlloc{
+		from: types.Account{
+			Balance: big.NewInt(1_000_000_000_000_000_000),
+		},
+		contractAddr: types.Account{
+			Code: []byte{byte(vm.STOP)},
+		},
+	}
+
+	evm, statedb, header, chain := newTestEVM(t, alloc)
+	defer chain.Stop()
+
+	evm.SetExecutionLimiter(&testLimiter{
+		opcodeErr: vm.OpcodeLimitError(vm.STOP, vm.LimiterTxScope, 1),
+	})
+
+	signer := types.MakeSigner(evm.ChainConfig(), header.Number, header.Time)
+	tx := types.MustSignNewTx(key, signer, &types.LegacyTx{
+		Nonce:    0,
+		To:       &contractAddr,
+		Gas:      100_000,
+		GasPrice: new(big.Int).Set(header.BaseFee),
+	})
+
+	statedb.SetTxContext(tx.Hash(), 0)
+	msg, err := TransactionToMessage(tx, signer, header.BaseFee)
+	if err != nil {
+		t.Fatalf("failed to build message: %v", err)
+	}
+	gp := new(GasPool).AddGas(header.GasLimit)
+	var usedGas uint64
+	_, err = ApplyTransactionWithEVM(msg, gp, statedb, header.Number, header.Hash(), header.Time, tx, &usedGas, evm)
+	if err == nil {
+		t.Fatal("expected opcode limit error")
+	}
+	var opcodeErr *vm.ErrOpcodeLimit
+	if !errors.As(err, &opcodeErr) {
+		t.Fatalf("expected ErrOpcodeLimit, got %v", err)
+	}
+}
+
+func TestApplyTransactionWithEVM_PrecompileLimitError(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("failed to create key: %v", err)
+	}
+	from := crypto.PubkeyToAddress(key.PublicKey)
+	precompileAddr := common.BytesToAddress([]byte{0x04})
+
+	alloc := types.GenesisAlloc{
+		from: types.Account{
+			Balance: big.NewInt(1_000_000_000_000_000_000),
+		},
+	}
+
+	evm, statedb, header, chain := newTestEVM(t, alloc)
+	defer chain.Stop()
+
+	evm.SetExecutionLimiter(&testLimiter{
+		precompileErr: vm.PrecompileLimitError(precompileAddr, vm.LimiterTxScope, 1),
+	})
+
+	signer := types.MakeSigner(evm.ChainConfig(), header.Number, header.Time)
+	tx := types.MustSignNewTx(key, signer, &types.LegacyTx{
+		Nonce:    0,
+		To:       &precompileAddr,
+		Gas:      100_000,
+		GasPrice: new(big.Int).Set(header.BaseFee),
+		Data:     []byte{0x01, 0x02},
+	})
+
+	statedb.SetTxContext(tx.Hash(), 0)
+	msg, err := TransactionToMessage(tx, signer, header.BaseFee)
+	if err != nil {
+		t.Fatalf("failed to build message: %v", err)
+	}
+	gp := new(GasPool).AddGas(header.GasLimit)
+	var usedGas uint64
+	_, err = ApplyTransactionWithEVM(msg, gp, statedb, header.Number, header.Hash(), header.Time, tx, &usedGas, evm)
+	if err == nil {
+		t.Fatal("expected precompile limit error")
+	}
+	var precompileErr *vm.ErrPrecompileLimit
+	if !errors.As(err, &precompileErr) {
+		t.Fatalf("expected ErrPrecompileLimit, got %v", err)
 	}
 }
 
