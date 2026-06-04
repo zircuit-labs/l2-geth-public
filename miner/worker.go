@@ -79,6 +79,9 @@ type environment struct {
 	size     uint64         // size of the block we are building
 	gasPool  *core.GasPool  // available gas used to pack transactions
 	coinbase common.Address
+	// OP-Stack addition: DA footprint block limit
+	daFootprintGasScalar uint16
+
 	evm      *vm.EVM
 
 	header   *types.Header
@@ -386,7 +389,10 @@ func (miner *Miner) prepareWork(genParams *generateParams) (*environment, error)
 		// configure the gas limit of pending blocks with the miner gas limit config when using optimism
 		header.GasLimit = miner.config.GasCeil
 	}
-	if miner.chainConfig.IsHolocene(header.Time) {
+	if miner.chainConfig.IsJovian(header.Time) && genParams.minBaseFee == nil {
+		return nil, errors.New("missing minBaseFee")
+	}
+	if cfg := miner.chainConfig; cfg.IsHolocene(header.Time) {
 		if err := eip1559.ValidateHolocene1559Params(genParams.eip1559Params); err != nil {
 			return nil, err
 		}
@@ -397,7 +403,7 @@ func (miner *Miner) prepareWork(genParams *generateParams) (*environment, error)
 			d = miner.chainConfig.BaseFeeChangeDenominator(header.Time)
 			e = miner.chainConfig.ElasticityMultiplier()
 		}
-		header.Extra = eip1559.EncodeHoloceneExtraData(d, e)
+		header.Extra = eip1559.EncodeOptimismExtraData(cfg, header.Time, d, e, genParams.minBaseFee)
 	} else if genParams.eip1559Params != nil {
 		return nil, errors.New("got eip1559 params, expected none")
 	}
@@ -407,6 +413,7 @@ func (miner *Miner) prepareWork(genParams *generateParams) (*environment, error)
 	}
 
 	// Run the consensus preparation with the default or customized consensus engine.
+	// Note that the `header.Time` may be changed.
 	if err := miner.engine.Prepare(miner.chain, header); err != nil {
 		log.Error("Failed to prepare header for sealing", "err", err)
 		return nil, err
@@ -429,6 +436,15 @@ func (miner *Miner) prepareWork(genParams *generateParams) (*environment, error)
 	if err != nil {
 		log.Error("Failed to create sealing context", "err", err)
 		return nil, err
+	}
+	if miner.chainConfig.IsJovian(parent.Time) {
+		if len(genParams.txs) == 0 || !genParams.txs[0].IsDepositTx() {
+			return nil, errors.New("missing L1 attributes deposit transaction")
+		}
+		env.daFootprintGasScalar, err = types.ExtractDAFootprintGasScalar(genParams.txs[0].Data())
+		if err != nil {
+			return nil, err
+		}
 	}
 	if header.ParentBeaconRoot != nil {
 		core.ProcessBeaconBlockRoot(*header.ParentBeaconRoot, env.evm)
@@ -586,6 +602,10 @@ func (miner *Miner) commitTransactions(env *environment, txs *transactionsByPric
 
 	var coalescedLogs []*types.Log
 
+	// OP-Stack additions: DA footprint limit
+	isJovian := miner.chainConfig.IsJovian(env.header.Time)
+	minTransactionDAFootprint := types.MinTransactionSize.Uint64() * uint64(env.daFootprintGasScalar)
+
 	for {
 		// Check interruption signal and abort building if it's fired.
 		if interrupt != nil {
@@ -598,6 +618,17 @@ func (miner *Miner) commitTransactions(env *environment, txs *transactionsByPric
 			log.Trace("Not enough gas for further transactions", "have", env.gasPool, "want", params.TxGas)
 			break
 		}
+
+		var daFootprintLeft uint64
+		if isJovian {
+			daFootprintLeft = gasLimit - *env.header.BlobGasUsed
+			// If we don't have enough DA space for any further transactions then we're done.
+			if daFootprintLeft < minTransactionDAFootprint {
+				log.Debug("Not enough DA space for further transactions", "have", daFootprintLeft, "want", minTransactionDAFootprint)
+				break
+			}
+		}
+
 		// Retrieve the next transaction and abort if all done.
 		ltx := txs.Peek()
 		if ltx == nil {
@@ -610,6 +641,20 @@ func (miner *Miner) commitTransactions(env *environment, txs *transactionsByPric
 			txs.Pop()
 			continue
 		}
+
+		// OP-Stack addition: Jovian DA footprint limit
+		var txDAFootprint uint64
+		// Note that commitTransaction is only called after deposit transactions have already been committed,
+		// so we don't need to resolve the transaction here and exclude deposits.
+		if isJovian {
+			txDAFootprint = ltx.DABytes.Uint64() * uint64(env.daFootprintGasScalar)
+			if daFootprintLeft < txDAFootprint {
+				log.Debug("Not enough DA space left for transaction", "hash", ltx.Hash, "left", daFootprintLeft, "needed", txDAFootprint)
+				txs.Pop()
+				continue
+			}
+		}
+
 		if left := uint64(eip4844.MaxBlobsPerBlock(miner.chainConfig, env.header.Time)); left < ltx.BlobGas {
 			log.Trace("Not enough blob gas left for transaction", "hash", ltx.Hash, "left", left, "needed", ltx.BlobGas)
 			txs.Pop()
@@ -652,6 +697,10 @@ func (miner *Miner) commitTransactions(env *environment, txs *transactionsByPric
 
 		logs, err := miner.commitTransaction(env, &transactionAndMeta{tx: tx})
 		switch {
+		case errors.Is(err, core.ErrNonceTooLow):
+			// New head notification data race between the transaction pool and miner, shift
+			log.Trace("Skipping transaction with low nonce", "hash", ltx.Hash, "sender", from, "nonce", tx.Nonce())
+			txs.Shift()
 		case vm.IsEVMTxLimitError(err):
 			// Tx-level limit: tx is fundamentally too heavy and drop it from pool.
 			log.Warn("Dropping tx due to tx-level limit", "hash", ltx.Hash, "sender", from, "err", err)
@@ -674,26 +723,23 @@ func (miner *Miner) commitTransactions(env *environment, txs *transactionsByPric
 			log.Trace("Gas limit exceeded for current block", "sender", from)
 			txs.Pop()
 
-		case errors.Is(err, core.ErrNonceTooLow):
-			// New head notification data race between the transaction pool and miner, shift
-			log.Trace("Skipping transaction with low nonce", "hash", ltx.Hash, "sender", from, "nonce", tx.Nonce())
-			txs.Shift()
+		case env.rpcCtx != nil && env.rpcCtx.Err() != nil && errors.Is(err, env.rpcCtx.Err()):
+			log.Warn("Transaction processing aborted due to RPC context error", "err", err)
+			txs.Pop() // RPC timeout. Tx could not be checked, and thus not included, but not rejected yet.
 
 		case errors.Is(err, nil):
 			// Everything ok, collect the logs and shift in the next transaction from the same account
 			coalescedLogs = append(coalescedLogs, logs...)
+			if isJovian {
+				*env.header.BlobGasUsed += txDAFootprint
+			}
 			txs.Shift()
-
-		case (errors.Is(err, core.ErrInsufficientFunds) || errors.Is(errors.Unwrap(err), core.ErrInsufficientFunds)):
-			log.Trace("Skipping tx with insufficient funds", "sender", from, "tx", tx.Hash().String())
-			txs.Pop()
-			miner.backend.TxPool().RemoveTx(tx.Hash(), true, true)
 
 		default:
 			// Transaction is regarded as invalid, drop all consecutive transactions from
 			// the same sender because of `nonce-too-high` clause.
 			log.Debug("Transaction failed, account skipped", "hash", ltx.Hash.String(), "err", err)
-			txs.Shift()
+			txs.Pop()
 		}
 	}
 	return nil

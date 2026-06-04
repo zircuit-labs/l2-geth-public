@@ -575,6 +575,14 @@ func (api *ConsensusAPI) forkchoiceUpdated(update engine.ForkchoiceStateV1, payl
 		log.Warn("Forkchoice requested update to zero hash")
 		return engine.STATUS_INVALID, nil // TODO(karalabe): Why does someone send us this?
 	}
+
+	// OP-Stack diff payload attributes validation:
+	if cfg := api.eth.BlockChain().Config(); cfg.IsOptimism() && payloadAttributes != nil {
+		if err := checkOptimismPayloadAttributes(payloadAttributes, cfg); err != nil {
+			return engine.STATUS_INVALID, engine.InvalidPayloadAttributes.With(err)
+		}
+	}
+
 	// Stash away the last update to warn the user if the beacon client goes offline
 	api.lastForkchoiceLock.Lock()
 	api.lastForkchoiceUpdate = time.Now()
@@ -759,6 +767,7 @@ func (api *ConsensusAPI) forkchoiceUpdated(update engine.ForkchoiceStateV1, payl
 			EIP1559Params:     eip1559Params,
 			L1Info:            payloadAttributes.L1Info,
 			CheckTransactions: update.CheckTransactions,
+			MinBaseFee:        payloadAttributes.MinBaseFee,
 		}
 		id := args.Id()
 		// If we already are busy generating this work, then we do not need
@@ -956,10 +965,6 @@ func (api *ConsensusAPI) NewPayloadV4(params engine.ExecutableData, versionedHas
 		return engine.PayloadStatusV1{Status: engine.INVALID}, engine.UnsupportedFork.With(errors.New("newPayloadV4 must only be called for prague/osaka payloads"))
 	}
 
-	if api.eth.BlockChain().Config().IsTenrec(params.Timestamp) && params.WithdrawalsRoot == nil {
-		return engine.PayloadStatusV1{Status: engine.INVALID}, engine.InvalidParams.With(errors.New("nil withdrawalsRoot post-tenrec"))
-	}
-
 	requests := convertRequests(executionRequests)
 	if err := validateRequests(requests); err != nil {
 		return engine.PayloadStatusV1{Status: engine.INVALID}, engine.InvalidParams.With(err)
@@ -982,9 +987,9 @@ func (api *ConsensusAPI) newPayload(params engine.ExecutableData, versionedHashe
 	// Hence, we use a lock here, to be sure that the previous call has finished before we
 	// check whether we already have the block locally.
 
-	// Payload must have eip-1559 params in ExtraData after Holocene
-	if api.eth.BlockChain().Config().IsHolocene(params.Timestamp) {
-		if err := eip1559.ValidateHoloceneExtraData(params.ExtraData); err != nil {
+	// OP-Stack diff payload validation:
+	if cfg := api.eth.BlockChain().Config(); cfg.IsOptimism() {
+		if err := checkOptimismPayload(params, cfg); err != nil {
 			return api.invalid(err, nil), nil
 		}
 	}

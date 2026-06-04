@@ -54,6 +54,7 @@ type BuildPayloadArgs struct {
 
 	L1Info            *types.L1Info // Zircuit addition: L1 info for the payload
 	CheckTransactions bool          // Zircuit addition: whether transactions should be checked for limits
+	MinBaseFee    *uint64              // Optimism addition: encodes minimum base fee
 }
 
 // Id computes an 8-byte identifier by hashing the components of the payload arguments.
@@ -82,6 +83,9 @@ func (args *BuildPayloadArgs) Id() engine.PayloadID {
 	}
 	if len(args.EIP1559Params) != 0 {
 		hasher.Write(args.EIP1559Params[:])
+	}
+	if args.MinBaseFee != nil {
+		binary.Write(hasher, binary.BigEndian, *args.MinBaseFee)
 	}
 
 	var out engine.PayloadID
@@ -356,6 +360,7 @@ func (miner *Miner) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 			gasLimit:          args.GasLimit,
 			eip1559Params:     args.EIP1559Params,
 			checkTransactions: args.CheckTransactions,
+			minBaseFee:        args.MinBaseFee,
 		}
 		empty := miner.generateWork(emptyParams)
 		if empty.err != nil {
@@ -385,6 +390,7 @@ func (miner *Miner) buildPayload(args *BuildPayloadArgs) (*Payload, error) {
 		gasLimit:          args.GasLimit,
 		eip1559Params:     args.EIP1559Params,
 		checkTransactions: args.CheckTransactions,
+		minBaseFee:        args.MinBaseFee,
 	}
 	// Since we skip building the empty block when using the tx pool, we need to explicitly
 	// validate the BuildPayloadArgs here.

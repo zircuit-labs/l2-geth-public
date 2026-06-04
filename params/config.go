@@ -399,16 +399,26 @@ var (
 		return &conf
 	}()
 	// OP-Stack chain config with all production forks activated, based on the MergedTestChainConfig
-	OptimismTestConfig = func() *ChainConfig {
+		OptimismTestConfig = func() *ChainConfig {
 		conf := *MergedTestChainConfig // copy the config
 		conf.BlobScheduleConfig = nil
 		conf.OsakaTime = nil // needs to be removed when production fork introduces Osaka
-		conf.TerminalTotalDifficultyPassed = true
-		conf.BedrockBlock = big.NewInt(5)
-		conf.Optimism = &OptimismConfig{EIP1559Elasticity: 50, EIP1559Denominator: 10}
+		conf.BedrockBlock = big.NewInt(0)
+		zero := uint64(0)
+		conf.RegolithTime = &zero
+		conf.CanyonTime = &zero
+		conf.EcotoneTime = &zero
+		conf.FjordTime = &zero
+		conf.GraniteTime = &zero
+		conf.HoloceneTime = &zero
+		conf.IsthmusTime = &zero
+		conf.JovianTime = nil
+		conf.Optimism = &OptimismConfig{EIP1559Elasticity: 6, EIP1559Denominator: 50, EIP1559DenominatorCanyon: newUint64(250)}
 		return &conf
+
 	}()
 
+	eip1559DenominatorCanyon uint64 = 250
 	// Zircuit networks
 	ZircuitTestnetChainConfig = &ChainConfig{
 		ChainID:                       big.NewInt(48898),
@@ -447,7 +457,7 @@ var (
 		Optimism: &OptimismConfig{
 			EIP1559Elasticity:        10,
 			EIP1559Denominator:       50,
-			EIP1559DenominatorCanyon: 250,
+			EIP1559DenominatorCanyon: newUint64(eip1559DenominatorCanyon),
 		},
 		Scroll: ScrollConfig{
 			MaxTxPerBlock:             newInt(16),
@@ -492,7 +502,7 @@ var (
 		Optimism: &OptimismConfig{
 			EIP1559Elasticity:        10,
 			EIP1559Denominator:       50,
-			EIP1559DenominatorCanyon: 250,
+			EIP1559DenominatorCanyon: newUint64(eip1559DenominatorCanyon),
 		},
 		Scroll: ScrollConfig{
 			MaxTxPerBlock: newInt(16),
@@ -616,6 +626,7 @@ type ChainConfig struct {
 	IsthmusTime  *uint64 `json:"isthmusTime,omitempty"`  // Isthmus switch time (nil = no fork, 0 = already on zircuit (not equal to Optimism's) isthmus)
 	JavelinaTime *uint64 `json:"javelinaTime,omitempty"` // Javelina switch time (nil = no fork, 0 = already on zircuit)
 	TenrecTime   *uint64 `json:"tenrecTime,omitempty"`   // zkVM + withdrawals switch time (nil = no fork, 0 = already on tenrec)
+	JovianTime   *uint64 `json:"jovianTime,omitempty"`   // Jovian switch time (nil = no fork, 0 = already on Optimism Jovian)
 
 	FjordTime   *uint64 `json:"fjordTime,omitempty"`   // Fjord switch time (nil = no fork, 0 = already on zircuit Fjord)
 	GraniteTime *uint64 `json:"graniteTime,omitempty"` // Granite switch time (nil = no fork, 0 = already on zircuit Granite)
@@ -678,7 +689,7 @@ func (c *CliqueConfig) String() string {
 type OptimismConfig struct {
 	EIP1559Elasticity        uint64 `json:"eip1559Elasticity"`
 	EIP1559Denominator       uint64 `json:"eip1559Denominator"`
-	EIP1559DenominatorCanyon uint64 `json:"eip1559DenominatorCanyon"`
+	EIP1559DenominatorCanyon *uint64 `json:"eip1559DenominatorCanyon,omitempty"`
 }
 
 // String implements the stringer interface, returning the optimism fee config details.
@@ -861,6 +872,9 @@ func (c *ChainConfig) Description() string {
 	}
 	if c.JavelinaTime != nil {
 		banner += fmt.Sprintf(" - Javelina:                    @%-10v\n", *c.JavelinaTime)
+	}
+	if c.JovianTime != nil {
+		banner += fmt.Sprintf(" - Jovian:                      @%-10v\n", *c.JovianTime)
 	}
 	return banner
 }
@@ -1065,6 +1079,10 @@ func (c *ChainConfig) IsJavelina(time uint64) bool {
 	return isTimestampForked(c.JavelinaTime, time)
 }
 
+func (c *ChainConfig) IsJovian(time uint64) bool {
+	return isTimestampForked(c.JovianTime, time)
+}
+
 // IsOptimism returns whether the node is an optimism node or not.
 func (c *ChainConfig) IsOptimism() bool {
 	return c.Optimism != nil
@@ -1101,6 +1119,10 @@ func (c *ChainConfig) IsOptimismGranite(time uint64) bool {
 
 func (c *ChainConfig) IsOptimismHolocene(time uint64) bool {
 	return c.IsOptimism() && c.IsHolocene(time)
+}
+
+func (c *ChainConfig) IsOptimismJovian(time uint64) bool {
+	return c.IsOptimism() && c.IsJovian(time)
 }
 
 // IsOptimismPreBedrock returns true iff this is an optimism node & bedrock is not yet active
@@ -1358,7 +1380,10 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 func (c *ChainConfig) BaseFeeChangeDenominator(time uint64) uint64 {
 	if c.Optimism != nil {
 		if c.IsCanyon(time) {
-			return c.Optimism.EIP1559DenominatorCanyon
+			if c.Optimism.EIP1559DenominatorCanyon == nil || *c.Optimism.EIP1559DenominatorCanyon == 0 {
+				panic("invalid ChainConfig.Optimism.EIP1559DenominatorCanyon value: '0' or 'nil'")
+			}
+			return *c.Optimism.EIP1559DenominatorCanyon
 		}
 		return c.Optimism.EIP1559Denominator
 	}
@@ -1550,6 +1575,7 @@ type Rules struct {
 	IsOptimismHolocene                                      bool
 	IsTenrec                                                bool
 	IsJavelina                                              bool
+	IsOptimismJovian                                        bool
 }
 
 // Rules ensures c's ChainID is not nil.
@@ -1589,6 +1615,7 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsOptimismGranite:  isMerge && c.IsOptimismGranite(timestamp),
 		IsOptimismHolocene: isMerge && c.IsOptimismHolocene(timestamp),
 		IsTenrec:           isMerge && c.IsTenrec(timestamp),
+		IsOptimismJovian:   isMerge && c.IsOptimismJovian(timestamp),
 	}
 }
 

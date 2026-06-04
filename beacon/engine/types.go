@@ -62,6 +62,9 @@ type PayloadAttributes struct {
 
 	// L1Info contains the L1 state information
 	L1Info *types.L1Info `json:"l1Info,omitempty" gencodec:"optional"`
+	// MinBaseFee is a field for rollups implementing the minimum base fee feature.
+	// See https://github.com/ethereum-optimism/specs/blob/main/specs/protocol/jovian/exec-engine.md#minimum-base-fee-in-payloadattributesv3
+	MinBaseFee *uint64 `json:"minBaseFee,omitempty" gencodec:"optional"`
 }
 
 // JSON type overrides for PayloadAttributes.

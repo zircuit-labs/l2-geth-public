@@ -107,7 +107,7 @@ func GetAPIs(apiBackend Backend, slsConfig sls.Config) ([]rpc.API, error) {
 	nonceLock := new(AddrLocker)
 	ctx := context.TODO()
 
-	slsAPIs, zircAPI, err := slsapi.Factory(ctx, slsConfig, NewPayloadFormatter())
+	slsAPIs, zircAPI, err := slsapi.Factory(ctx, slsConfig, NewPayloadFormatter(), apiBackend)
 	if err != nil {
 		return nil, err
 	}

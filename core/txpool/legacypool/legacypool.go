@@ -764,6 +764,7 @@ func (pool *LegacyPool) Pending(enforceTips bool) map[common.Address][]*txpool.L
 		if len(txs) > 0 {
 			lazies := make([]*txpool.LazyTransaction, len(txs))
 			for i := range txs {
+				daBytes := txs[i].RollupCostData().EstimatedDASize()
 				lazies[i] = &txpool.LazyTransaction{
 					Pool:      pool,
 					Hash:      txs[i].Hash(),
@@ -773,6 +774,7 @@ func (pool *LegacyPool) Pending(enforceTips bool) map[common.Address][]*txpool.L
 					GasTipCap: txs[i].GasTipCap(),
 					Gas:       txs[i].Gas(),
 					BlobGas:   txs[i].BlobGas(),
+					DABytes:   daBytes,
 				}
 			}
 			pending[addr] = lazies
@@ -1890,16 +1892,22 @@ func (pool *LegacyPool) promoteExecutables(accounts []common.Address) []*types.T
 	return promoted
 }
 
-// defaultBatchSize is the default number of transactions processed in a batch. // It can be overridden by setting ReAddBatchSize in slsConfig.
-const defaultBatchSize = 100
-
-// reAddToQueue batches transactions and re-adds them to the pool in the background.
-// It uses the pool.Add method for batching.
+// reAddToQueue re-adds transactions to the pool's queue using the internal enqueueTx method.
+// This must be called with pool.mu already held (it is called from promoteExecutables within runReorg).
+// addAll=false because these transactions are already tracked in pool.all and pool.priced.
 func (pool *LegacyPool) reAddToQueue(txs types.Transactions) {
 	logger := slslog.NewWith("module", "legacypool")
 
-	for i := 0; i < len(txs); i += 1 {
-		logger.With("tx", txs[i].Hash()).Warn("not readding transaction to pool")
+	for _, tx := range txs {
+		hash := tx.Hash()
+		// enqueueTx is the internal method (lock already held by runReorg).
+		// addAll=false because these txs are already in pool.all and pool.priced.
+		replaced, err := pool.enqueueTx(hash, tx, false, false)
+		if err != nil {
+			logger.With("tx", hash, "err", err).Warn("Failed to re-add transaction to queue")
+			continue
+		}
+		logger.With("tx", hash, "replaced", replaced).Debug("Re-added transaction to queue")
 	}
 }
 

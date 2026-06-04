@@ -28,6 +28,8 @@ type L1Info struct {
 	OperatorFeeConstant uint64   `json:"operatorFeeConstant" rlp:"optional"` // added by Isthmus upgrade
 
 	DepositExclusions *Bitmap `json:"depositExclusions" rlp:"optional"`
+
+	DAFootprintGasScalar uint16 `json:"daFootprintGasScalar" rlp:"optional"`  // added by Jovian upgrade
 }
 
 // L1BlockInfoLegacy is for being able to unmarshal `L1Info`s that have been written prior to the introduction

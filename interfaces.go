@@ -153,6 +153,10 @@ type CallMsg struct {
 
 	AccessList types.AccessList // EIP-2930 access list.
 
+	// For BlobTxType
+	BlobGasFeeCap *big.Int
+	BlobHashes    []common.Hash
+	
 	// For SetCodeTxType
 	AuthorizationList []types.SetCodeAuthorization
 }

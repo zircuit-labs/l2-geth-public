@@ -143,7 +143,8 @@ func newTestWorkerBackend(t *testing.T, chainConfig *params.ChainConfig, engine 
 		t.Fatalf("unexpected consensus engine type: %T", engine)
 	}
 	if chainConfig.HoloceneTime != nil {
-		gspec.ExtraData = eip1559.EncodeHoloceneExtraData(250, 6)
+		minBaseFee := uint64(0)
+		gspec.ExtraData = eip1559.EncodeOptimismExtraData(chainConfig, *chainConfig.HoloceneTime, 250, 6, &minBaseFee)
 	}
 	chain, err := core.NewBlockChain(db, gspec, engine, &core.BlockChainConfig{ArchiveMode: true})
 	if err != nil {
@@ -166,7 +167,7 @@ func (b *testWorkerBackend) ChainDb() ethdb.Database      { return nil }
 
 func newTestWorker(t *testing.T, chainConfig *params.ChainConfig, engine consensus.Engine, db ethdb.Database, blocks int) (*Miner, *testWorkerBackend) {
 	backend := newTestWorkerBackend(t, chainConfig, engine, db, blocks)
-	backend.txPool.Add(pendingTxs, true, false)
+	backend.txPool.Add(pendingTxs, true, true)
 	w := New(backend, &testConfig, engine, sls.DisabledRefreshables)
 	return w, backend
 }
@@ -181,8 +182,12 @@ func TestBuildPayload(t *testing.T) {
 	t.Run("with-params-holocene", func(t *testing.T) { testBuildPayload(t, false, false, validEIP1559Params, holoceneConfig()) })
 	t.Run("with-params-no-tx-pool-holocene", func(t *testing.T) { testBuildPayload(t, true, false, validEIP1559Params, holoceneConfig()) })
 	t.Run("with-params-interrupt-holocene", func(t *testing.T) { testBuildPayload(t, false, true, validEIP1559Params, holoceneConfig()) })
+	t.Run("with-params-jovian", func(t *testing.T) { testBuildPayload(t, false, false, validEIP1559Params, jovianConfig()) })
+	t.Run("with-params-no-tx-pool-jovian", func(t *testing.T) { testBuildPayload(t, true, false, validEIP1559Params, jovianConfig()) })
+	t.Run("with-params-interrupt-jovian", func(t *testing.T) { testBuildPayload(t, false, true, validEIP1559Params, jovianConfig()) })
 	zeroParams := make([]byte, 8)
 	t.Run("with-zero-params-holocene", func(t *testing.T) { testBuildPayload(t, true, false, zeroParams, holoceneConfig()) })
+	t.Run("with-zero-params-jovian", func(t *testing.T) { testBuildPayload(t, true, false, zeroParams, jovianConfig()) })
 }
 
 func TestCreateRejectedPayloadEnvelopeSLSError(t *testing.T) {
@@ -308,12 +313,17 @@ func TestBuildPayloadError(t *testing.T) {
 			"holocene params cannot have a 0 denominator unless elasticity is also 0",
 			func(args *BuildPayloadArgs) { args.EIP1559Params = eip1559.EncodeHolocene1559Params(0, 6) })
 	})
+	t.Run("jovian-no-minbasefee", func(t *testing.T) {
+		testBuildPayloadError(t, jovianConfig(), "missing minBaseFee",
+			func(args *BuildPayloadArgs) { args.MinBaseFee = nil })
+	})
 }
 
 func holoceneConfig() *params.ChainConfig {
 	config := *params.OptimismTestConfig
 	config.HoloceneTime = &zero
 	config.IsthmusTime = nil
+	config.JovianTime = nil
 	config.PragueTime = nil
 	config.OsakaTime = nil
 	return &config
@@ -321,8 +331,15 @@ func holoceneConfig() *params.ChainConfig {
 
 func isthmusConfig() *params.ChainConfig {
 	config := holoceneConfig()
+	config.TenrecTime = &zero
 	config.IsthmusTime = &zero
 	config.PragueTime = &zero
+	return config
+}
+
+func jovianConfig() *params.ChainConfig {
+	config := isthmusConfig()
+	config.JovianTime = &zero
 	return config
 }
 
@@ -349,7 +366,13 @@ func newPayloadArgs(parentHash common.Hash, cfg *params.ChainConfig) *BuildPaylo
 		args.EIP1559Params = validEIP1559Params
 	}
 	dtx := new(types.DepositTx)
+	if cfg.IsJovian(args.Timestamp) {
+		dtx = jovianDepositTx(testDAFootprintGasScalar)
+	}
 	args.Transactions = []*types.Transaction{types.NewTx(dtx)}
+	if cfg.IsJovian(args.Timestamp) {
+		args.MinBaseFee = ptr(uint64(1e9))
+	}
 
 	return args
 }
@@ -403,7 +426,6 @@ func testBuildPayload(t *testing.T, noTxPool, interrupt bool, params1559 []byte,
 		if payload.FeeRecipient != testRecipient {
 			t.Fatal("Unexpected fee recipient")
 		}
-
 		if !interrupt && len(payload.Transactions) != txs {
 			t.Fatalf("Unexpect transaction set: got %d, expected %d", len(payload.Transactions), txs)
 		} else if interrupt && len(payload.Transactions) >= txs {
@@ -420,13 +442,21 @@ func testBuildPayload(t *testing.T, noTxPool, interrupt bool, params1559 []byte,
 	var expected []byte
 	if len(params1559) != 0 {
 		versionByte := eip1559.HoloceneExtraDataVersionByte
+		if config.IsJovian(testTimestamp) {
+			versionByte = eip1559.JovianExtraDataVersionByte
+		}
 		expected = []byte{versionByte}
 
 		d, _ := eip1559.DecodeHolocene1559Params(params1559)
 		if d == 0 {
-			expected = append(expected, eip1559.EncodeHolocene1559Params(10, 50)...)
+			expected = append(expected, eip1559.EncodeHolocene1559Params(250, 6)...) // canyon defaults
 		} else {
 			expected = append(expected, params1559...)
+		}
+		if versionByte == eip1559.JovianExtraDataVersionByte {
+			buf := make([]byte, 8)
+			binary.BigEndian.PutUint64(buf, *args.MinBaseFee)
+			expected = append(expected, buf...)
 		}
 	}
 	if payload.full != nil && !bytes.Equal(payload.full.Header().Extra, expected) {
@@ -438,13 +468,13 @@ func testBuildPayload(t *testing.T, noTxPool, interrupt bool, params1559 []byte,
 
 	// Test extraData
 	if payload.full != nil && len(params1559) != 0 {
-		d, e := eip1559.DecodeHoloceneExtraData(payload.full.Header().Extra)
+		d, e, extractedMinBaseFee := eip1559.DecodeOptimismExtraData(config, testTimestamp, payload.full.Header().Extra)
 
 		expectedDenominator := binary.BigEndian.Uint32(params1559[:4])
 		expectedElasticity := binary.BigEndian.Uint32(params1559[4:])
 		if expectedDenominator == 0 {
-			expectedDenominator = 10
-			expectedElasticity = 50
+			expectedDenominator = 250
+			expectedElasticity = 6
 		}
 		if d != uint64(expectedDenominator) {
 			t.Fatalf("denominator doesn't match. want: %d, got %d", expectedDenominator, d)
@@ -452,6 +482,7 @@ func testBuildPayload(t *testing.T, noTxPool, interrupt bool, params1559 []byte,
 		if e != uint64(expectedElasticity) {
 			t.Fatalf("elasticity doesn't match. want: %d, got %d", expectedElasticity, e)
 		}
+		require.Equal(t, args.MinBaseFee, extractedMinBaseFee, "minBaseFee doesn't match")
 	}
 
 	if noTxPool {
@@ -589,6 +620,13 @@ func TestPayloadId(t *testing.T) {
 				},
 			},
 		},
+		{
+			Parent:       common.Hash{2},
+			Timestamp:    2,
+			Random:       common.Hash{0x2},
+			FeeRecipient: common.Address{0x2},
+			MinBaseFee:   &zero,
+		},
 	} {
 		id := tt.Id().String()
 		if prev, exists := ids[id]; exists {
@@ -601,11 +639,13 @@ func TestPayloadId(t *testing.T) {
 // OPStack addition
 func TestDeterministicPayloadId(t *testing.T) {
 	makeArgs := func() *BuildPayloadArgs {
+		val := uint64(5)
 		return &BuildPayloadArgs{
 			Parent:       common.Hash{2},
 			Timestamp:    2,
 			Random:       common.Hash{0x2},
 			FeeRecipient: common.Address{0x2},
+			MinBaseFee:   &val,
 		}
 	}
 

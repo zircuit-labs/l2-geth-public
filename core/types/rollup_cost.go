@@ -19,6 +19,7 @@ package types
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"sync"
@@ -42,6 +43,9 @@ const (
 	// array. baseFeeScalar is in the first four bytes of the segment, blobBaseFeeScalar the next
 	// four.
 	scalarSectionStart = 32 - BaseFeeScalarSlotOffset - 4
+
+	IsthmusL1AttributesLen = 176
+	JovianL1AttributesLen  = 178
 )
 
 func init() {
@@ -61,6 +65,8 @@ var (
 	// IsthmusL1AttributesSelector is the selector indicating Isthmus style L1 gas attributes.
 	IsthmusL1AttributesSelector           = []byte{0x09, 0x89, 0x99, 0xbe}
 	IsthmusL1ExclusionsAttributesSelector = []byte{0x85, 0x42, 0x1c, 0x8d}
+	// JovianL1AttributesSelector is the selector indicating Jovian style L1 gas attributes.
+	JovianL1AttributesSelector = []byte{0x3d, 0xb6, 0xbe, 0x2b}
 
 	// L1BlockAddr is the address of the L1Block contract which stores the L1 gas attributes.
 	L1BlockAddr   = common.HexToAddress("0x4200000000000000000000000000000000000015")
@@ -82,6 +88,7 @@ var (
 	// attributes
 	OperatorFeeParamsSlot = common.BigToHash(big.NewInt(8))
 
+	oneHundred     = big.NewInt(100)
 	oneMillion     = big.NewInt(1_000_000)
 	ecotoneDivisor = big.NewInt(1_000_000 * 16)
 	fjordDivisor   = big.NewInt(1_000_000_000_000)
@@ -225,48 +232,6 @@ func NewL1CostFunc(config *params.ChainConfig, statedb StateGetter) L1CostFunc {
 	}
 }
 
-// NewL1CostFuncFjord returns an l1 cost function suitable for the Fjord upgrade
-func NewL1CostFuncFjord(l1BaseFee, l1BlobBaseFee, baseFeeScalar, blobFeeScalar *big.Int) l1CostFunc {
-	return func(costData RollupCostData) (fee, calldataGasUsed *big.Int) {
-		// Fjord L1 cost function:
-		// l1FeeScaled = baseFeeScalar*l1BaseFee*16 + blobFeeScalar*l1BlobBaseFee
-		// estimatedSize = max(minTransactionSize, intercept + fastlzCoef*fastlzSize)
-		// l1Cost = estimatedSize * l1FeeScaled / 1e12
-
-		scaledL1BaseFee := new(big.Int).Mul(baseFeeScalar, l1BaseFee)
-		calldataCostPerByte := new(big.Int).Mul(scaledL1BaseFee, sixteen)
-		blobCostPerByte := new(big.Int).Mul(blobFeeScalar, l1BlobBaseFee)
-		l1FeeScaled := new(big.Int).Add(calldataCostPerByte, blobCostPerByte)
-		estimatedSize := costData.estimatedDASizeScaled()
-		l1CostScaled := new(big.Int).Mul(estimatedSize, l1FeeScaled)
-		l1Cost := new(big.Int).Div(l1CostScaled, fjordDivisor)
-
-		calldataGasUsed = new(big.Int).Mul(estimatedSize, new(big.Int).SetUint64(params.TxDataNonZeroGasEIP2028))
-		calldataGasUsed.Div(calldataGasUsed, big.NewInt(1e6))
-
-		return l1Cost, calldataGasUsed
-	}
-}
-
-// estimatedDASizeScaled estimates the number of bytes the transaction will occupy in the DA batch using the Fjord
-// linear regression model, and returns this value scaled up by 1e6.
-func (cd RollupCostData) estimatedDASizeScaled() *big.Int {
-	fastLzSize := new(big.Int).SetUint64(cd.FastLzSize)
-	estimatedSize := new(big.Int).Add(L1CostIntercept, new(big.Int).Mul(L1CostFastlzCoef, fastLzSize))
-
-	if estimatedSize.Cmp(MinTransactionSizeScaled) < 0 {
-		estimatedSize.Set(MinTransactionSizeScaled)
-	}
-	return estimatedSize
-}
-
-// EstimatedDASize estimates the number of bytes the transaction will occupy in its DA batch using the Fjord linear
-// regression model.
-func (cd RollupCostData) EstimatedDASize() *big.Int {
-	b := cd.estimatedDASizeScaled()
-	return b.Div(b, big.NewInt(1e6))
-}
-
 // NewOperatorCostFunc returns a function used for calculating operator fees, or nil if this is
 // not an op-stack chain.
 func NewOperatorCostFunc(config *params.ChainConfig, statedb StateGetter) OperatorCostFunc {
@@ -294,7 +259,11 @@ func NewOperatorCostFunc(config *params.ChainConfig, statedb StateGetter) Operat
 		}
 		operatorFeeScalar, operatorFeeConstant := ExtractOperatorFeeParams(operatorFeeParams)
 
-		return newOperatorCostFunc(operatorFeeScalar, operatorFeeConstant)
+		// Return the Operator Fee fix version if the feature is active
+		if config.IsJovian(blockTime) {
+			return newOperatorCostFuncOperatorFeeFix(operatorFeeScalar, operatorFeeConstant)
+		}
+		return newOperatorCostFuncIsthmus(operatorFeeScalar, operatorFeeConstant)
 	}
 
 	return func(gas uint64, blockTime uint64) *uint256.Int {
@@ -309,7 +278,7 @@ func NewOperatorCostFunc(config *params.ChainConfig, statedb StateGetter) Operat
 	}
 }
 
-func newOperatorCostFunc(operatorFeeScalar *big.Int, operatorFeeConstant *big.Int) operatorCostFunc {
+func newOperatorCostFuncIsthmus(operatorFeeScalar *big.Int, operatorFeeConstant *big.Int) operatorCostFunc {
 	return func(gas uint64) *uint256.Int {
 		fee := new(big.Int).SetUint64(gas)
 		fee = fee.Mul(fee, operatorFeeScalar)
@@ -319,6 +288,24 @@ func newOperatorCostFunc(operatorFeeScalar *big.Int, operatorFeeConstant *big.In
 		feeU256, overflow := uint256.FromBig(fee)
 		if overflow {
 			// This should never happen, as (u64.max * u32.max / 1e6) + u64.max is an int of bit length 77
+			panic("overflow in operator cost calculation")
+		}
+
+		return feeU256
+	}
+}
+
+// newOperatorCostFuncOperatorFeeFix returns the operator cost function for the operator fee fix feature.
+func newOperatorCostFuncOperatorFeeFix(operatorFeeScalar *big.Int, operatorFeeConstant *big.Int) operatorCostFunc {
+	return func(gas uint64) *uint256.Int {
+		fee := new(big.Int).SetUint64(gas)
+		fee = fee.Mul(fee, operatorFeeScalar)
+		fee = fee.Mul(fee, oneHundred)
+		fee = fee.Add(fee, operatorFeeConstant)
+
+		feeU256, overflow := uint256.FromBig(fee)
+		if overflow {
+			// This should never happen, as (u64.max * u32.max * 100) + u64.max fits in 103 bits
 			panic("overflow in operator cost calculation")
 		}
 
@@ -607,18 +594,13 @@ func extractL1GasParamsPostEcotone(data []byte) (gasParams, error) {
 // extractL1GasParamsPostIsthmus extracts the gas parameters necessary to compute gas from L1 attribute
 // info calldata after the Isthmus upgrade, but not for the very first Isthmus block.
 func extractL1GasParamsPostIsthmus(data []byte) (gasParams, error) {
-	if bytes.Equal(data[0:4], IsthmusL1AttributesSelector) {
-		if len(data) != 176 {
-			return gasParams{}, fmt.Errorf("expected 176 L1 info bytes, got %d", len(data))
-		}
-	} else if bytes.Equal(data[0:4], IsthmusL1ExclusionsAttributesSelector) {
-		if len(data) <= 176 {
-			return gasParams{}, fmt.Errorf("expected over 176 L1 info bytes, got %d", len(data))
-		}
-	} else {
-		return gasParams{}, fmt.Errorf("unexpected function signature in gas extraction %v", data[0:4])
+	// Isthmus expects exactly 176, while subsequent forks like Jovian expect more. All of these
+	// forks use the same gas params, so we use the relaxed `< 176` constraint instead of the more
+	// stringent `!= 176`.
+	if len(data) < IsthmusL1AttributesLen {
+		return gasParams{}, fmt.Errorf("expected at least 176 L1 info bytes, got %d", len(data))
 	}
-	// data layout assumed for Isthmus:
+	// data layout assumed for post-Isthmus:
 	// offset type varname
 	// 0     <selector>
 	// 4     uint32 _basefeeScalar
@@ -649,6 +631,58 @@ func extractL1GasParamsPostIsthmus(data []byte) (gasParams, error) {
 	}, nil
 }
 
+// ExtractDAFootprintGasScalar extracts the DA footprint gas scalar from the L1 attributes transaction data
+// of a Jovian-enabled block.
+func ExtractDAFootprintGasScalar(data []byte) (uint16, error) {
+	if len(data) < JovianL1AttributesLen {
+		return 0, fmt.Errorf("L1 attributes transaction data too short for DA footprint gas scalar: %d", len(data))
+	}
+	// Future forks need to be added here
+	if !bytes.Equal(data[0:4], JovianL1AttributesSelector) {
+		return 0, fmt.Errorf("L1 attributes transaction data does not have Jovian selector")
+	}
+	daFootprintGasScalar := binary.BigEndian.Uint16(data[JovianL1AttributesLen-2 : JovianL1AttributesLen])
+	return daFootprintGasScalar, nil
+}
+
+// CalcDAFootprint calculates the total DA footprint of a block for an OP Stack chain.
+// Jovian introduces a DA footprint block limit which is stored in the BlobGasUsed header field and that is taken
+// into account during base fee updates.
+// CalcDAFootprint must not be called for pre-Jovian blocks.
+func CalcDAFootprint(txs []*Transaction) (uint64, error) {
+	if len(txs) == 0 || !txs[0].IsDepositTx() {
+		return 0, errors.New("missing deposit transaction")
+	}
+
+	// First Jovian block doesn't set the DA footprint gas scalar yet and
+	// it must not have user transactions.
+	data := txs[0].Data()
+	if len(data) < 4 {
+		return 0, errors.New("L1 block attributes tx is too short")
+	}
+	selector := data[:4]
+	if bytes.Equal(selector, IsthmusL1AttributesSelector) || bytes.Equal(selector, IsthmusL1ExclusionsAttributesSelector) {
+		if !txs[len(txs)-1].IsDepositTx() {
+			// sufficient to check last transaction because deposits precede non-deposit txs
+			return 0, errors.New("unexpected non-deposit transactions in Jovian activation block")
+		}
+		return 0, nil
+	} // ExtractDAFootprintGasScalar catches all invalid lengths
+
+	daFootprintGasScalar, err := ExtractDAFootprintGasScalar(data)
+	if err != nil {
+		return 0, err
+	}
+	var daFootprint uint64
+	for _, tx := range txs {
+		if tx.IsDepositTx() {
+			continue
+		}
+		daFootprint += tx.RollupCostData().EstimatedDASize().Uint64() * uint64(daFootprintGasScalar)
+	}
+	return daFootprint, nil
+}
+
 // L1Cost computes the the data availability fee for transactions in blocks prior to the Ecotone
 // upgrade. It is used by e2e tests so must remain exported.
 func L1Cost(rollupDataGas uint64, l1BaseFee, overhead, scalar *big.Int) *big.Int {
@@ -661,6 +695,48 @@ func l1CostHelper(gasWithOverhead, l1BaseFee, scalar *big.Int) *big.Int {
 	fee := new(big.Int).Set(gasWithOverhead)
 	fee.Mul(fee, l1BaseFee).Mul(fee, scalar).Div(fee, oneMillion)
 	return fee
+}
+
+// NewL1CostFuncFjord returns an l1 cost function suitable for the Fjord upgrade
+func NewL1CostFuncFjord(l1BaseFee, l1BlobBaseFee, baseFeeScalar, blobFeeScalar *big.Int) l1CostFunc {
+	return func(costData RollupCostData) (fee, calldataGasUsed *big.Int) {
+		// Fjord L1 cost function:
+		// l1FeeScaled = baseFeeScalar*l1BaseFee*16 + blobFeeScalar*l1BlobBaseFee
+		// estimatedSize = max(minTransactionSize, intercept + fastlzCoef*fastlzSize)
+		// l1Cost = estimatedSize * l1FeeScaled / 1e12
+
+		scaledL1BaseFee := new(big.Int).Mul(baseFeeScalar, l1BaseFee)
+		calldataCostPerByte := new(big.Int).Mul(scaledL1BaseFee, sixteen)
+		blobCostPerByte := new(big.Int).Mul(blobFeeScalar, l1BlobBaseFee)
+		l1FeeScaled := new(big.Int).Add(calldataCostPerByte, blobCostPerByte)
+		estimatedSize := costData.estimatedDASizeScaled()
+		l1CostScaled := new(big.Int).Mul(estimatedSize, l1FeeScaled)
+		l1Cost := new(big.Int).Div(l1CostScaled, fjordDivisor)
+
+		calldataGasUsed = new(big.Int).Mul(estimatedSize, new(big.Int).SetUint64(params.TxDataNonZeroGasEIP2028))
+		calldataGasUsed.Div(calldataGasUsed, big.NewInt(1e6))
+
+		return l1Cost, calldataGasUsed
+	}
+}
+
+// estimatedDASizeScaled estimates the number of bytes the transaction will occupy in the DA batch using the Fjord
+// linear regression model, and returns this value scaled up by 1e6.
+func (cd RollupCostData) estimatedDASizeScaled() *big.Int {
+	fastLzSize := new(big.Int).SetUint64(cd.FastLzSize)
+	estimatedSize := new(big.Int).Add(L1CostIntercept, new(big.Int).Mul(L1CostFastlzCoef, fastLzSize))
+
+	if estimatedSize.Cmp(MinTransactionSizeScaled) < 0 {
+		estimatedSize.Set(MinTransactionSizeScaled)
+	}
+	return estimatedSize
+}
+
+// EstimatedDASize estimates the number of bytes the transaction will occupy in its DA batch using the Fjord linear
+// regression model.
+func (cd RollupCostData) EstimatedDASize() *big.Int {
+	b := cd.estimatedDASizeScaled()
+	return b.Div(b, big.NewInt(1e6))
 }
 
 func ExtractEcotoneFeeParams(l1FeeParams []byte) (l1BaseFeeScalar, l1BlobBaseFeeScalar *big.Int) {

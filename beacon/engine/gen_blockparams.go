@@ -26,6 +26,7 @@ func (p PayloadAttributes) MarshalJSON() ([]byte, error) {
 		GasLimit              *hexutil.Uint64     `json:"gasLimit,omitempty" gencodec:"optional"`
 		EIP1559Params         hexutil.Bytes       `json:"eip1559Params,omitempty" gencodec:"optional"`
 		L1Info                *types.L1Info       `json:"l1Info,omitempty" gencodec:"optional"`
+		MinBaseFee            *uint64             `json:"minBaseFee,omitempty" gencodec:"optional"`
 	}
 	var enc PayloadAttributes
 	enc.Timestamp = hexutil.Uint64(p.Timestamp)
@@ -43,6 +44,7 @@ func (p PayloadAttributes) MarshalJSON() ([]byte, error) {
 	enc.GasLimit = (*hexutil.Uint64)(p.GasLimit)
 	enc.EIP1559Params = p.EIP1559Params
 	enc.L1Info = p.L1Info
+	enc.MinBaseFee = p.MinBaseFee
 	return json.Marshal(&enc)
 }
 
@@ -59,6 +61,7 @@ func (p *PayloadAttributes) UnmarshalJSON(input []byte) error {
 		GasLimit              *hexutil.Uint64     `json:"gasLimit,omitempty" gencodec:"optional"`
 		EIP1559Params         *hexutil.Bytes      `json:"eip1559Params,omitempty" gencodec:"optional"`
 		L1Info                *types.L1Info       `json:"l1Info,omitempty" gencodec:"optional"`
+		MinBaseFee            *uint64             `json:"minBaseFee,omitempty" gencodec:"optional"`
 	}
 	var dec PayloadAttributes
 	if err := json.Unmarshal(input, &dec); err != nil {
@@ -99,6 +102,9 @@ func (p *PayloadAttributes) UnmarshalJSON(input []byte) error {
 	}
 	if dec.L1Info != nil {
 		p.L1Info = dec.L1Info
+	}
+	if dec.MinBaseFee != nil {
+		p.MinBaseFee = dec.MinBaseFee
 	}
 	return nil
 }

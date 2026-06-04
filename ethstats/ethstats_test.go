@@ -101,6 +101,8 @@ func TestFilterForks(t *testing.T) {
 		}
 	}()
 
+	eip1559DenominatorCanyon := uint64(250)
+
 	// fixing configs because real ones might change in future
 	// find config structs in l2-geth/params/config.go
 	zircuitTestnetChainConfig := &params.ChainConfig{
@@ -135,7 +137,7 @@ func TestFilterForks(t *testing.T) {
 		Optimism: &params.OptimismConfig{
 			EIP1559Elasticity:        10,
 			EIP1559Denominator:       50,
-			EIP1559DenominatorCanyon: 250,
+			EIP1559DenominatorCanyon: &eip1559DenominatorCanyon,
 		},
 		Scroll: params.ScrollConfig{
 			MaxTxPerBlock:             newInt(16),

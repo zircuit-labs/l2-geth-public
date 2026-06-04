@@ -9,7 +9,7 @@ import (
 	"github.com/zircuit-labs/l2-geth/rpc"
 )
 
-func Factory(ctx context.Context, config sls.Config, payloadFormatter slsapiCommon.PayloadFormatter) ([]rpc.API, slsapiCommon.ZircAPI, error) {
+func Factory(ctx context.Context, config sls.Config, payloadFormatter slsapiCommon.PayloadFormatter, _ slsapiCommon.TxLookup) ([]rpc.API, slsapiCommon.ZircAPI, error) {
 	if !config.EnableZircAPI {
 		return slsapiCommon.DisabledAPIs()
 	}
